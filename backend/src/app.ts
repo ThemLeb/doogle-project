@@ -10,16 +10,16 @@ import type pg from 'pg';
 import type { Config } from './config.js';
 import { tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
-import { fakeVerify, hashPassword, newOtp, newToken, otpHash, passwordOk, safeEqual, sha256, verifyPassword } from './security.js';
+import { decryptTotpSecret, encryptTotpSecret, fakeVerify, hashPassword, newOtp, newToken, newTotpSecret, otpHash, passwordOk, safeEqual, sha256, verifyPassword, verifyTotp } from './security.js';
 import { registerIdentityRoutes } from './identity.js';
 
 export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
-type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[] };
+type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[]; mfaVerifiedAt?: Date | string | null };
 type Req = Request & { user?: User };
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const h = (fn: (req: Req, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => { fn(req as Req, res).catch(next); };
 
-const SESSION_DAYS = 7, MAX_FAILS = 5, LOCK_MINUTES = 15, MAX_OTP_ATTEMPTS = 5;
+const SESSION_DAYS = 7, MAX_FAILS = 5, LOCK_MINUTES = 15, MAX_OTP_ATTEMPTS = 5, OWNER_STEP_UP_MS = 10 * 60_000;
 const mobile = z.string().transform((s) => s.replace(/[\s-]/g, '')).transform((s) => (/^0\d{9}$/.test(s) ? '+27' + s.slice(1) : s)).refine((s) => /^\+[0-9]{9,15}$/.test(s), 'Invalid mobile number');
 const email = z.string().trim().toLowerCase().email().max(254);
 const channelEnum = z.enum(['email', 'mobile']);
@@ -56,10 +56,10 @@ export function createApp(d: Deps) {
       const tok = req.cookies?.doogle_session as string | undefined;
       if (tok) {
         const r = await tx(pool, { system: true }, (c) => c.query(
-          `SELECT u.id, u.account_type, ARRAY(SELECT role::text FROM user_roles WHERE user_id = u.id) AS roles
+          `SELECT u.id, u.account_type, s.mfa_verified_at AS "mfaVerifiedAt", ARRAY(SELECT role::text FROM user_roles WHERE user_id = u.id) AS roles
            FROM user_sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.status = 'active' AND u.deleted_at IS NULL`, [sha256(tok)]));
-        if (r.rows[0]) req.user = { id: r.rows[0].id, accountType: r.rows[0].account_type, roles: r.rows[0].roles };
+        if (r.rows[0]) req.user = { id: r.rows[0].id, accountType: r.rows[0].account_type, roles: r.rows[0].roles, mfaVerifiedAt: r.rows[0].mfaVerifiedAt };
       }
       next();
     } catch (e) { next(e); }
@@ -352,7 +352,7 @@ export function createApp(d: Deps) {
   }));
 
   // ================= ADMIN =================
-  const staff = (req: Req, roles: string[]) => { const u = auth(req); if (!u.roles.some((r) => roles.includes(r))) throw new HttpError(403, 'Not allowed'); return u; };
+  const staff = (req: Req, roles: string[]) => { const u = auth(req); if (!u.roles.some((r) => roles.includes(r))) throw new HttpError(403, 'Not allowed'); if (u.roles.includes('super_admin')) { const time = u.mfaVerifiedAt ? new Date(u.mfaVerifiedAt).getTime() : 0; if (!time || Date.now() - time > OWNER_STEP_UP_MS) throw new HttpError(403, 'Owner verification expired. Sign in again with your authenticator.'); } return u; };
   app.get('/admin/review-queue', h(async (req, res) => {
     const u = staff(req, ['content_moderator', 'super_admin']);
     res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT id, title, risk_score AS "riskScore", risk_flags AS "riskFlags", created_at AS "createdAt" FROM job_listings WHERE status='pending_review' AND deleted_at IS NULL ORDER BY risk_score DESC, created_at LIMIT 100`))).rows);
