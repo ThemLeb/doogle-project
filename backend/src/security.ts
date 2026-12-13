@@ -64,7 +64,7 @@ export function totpCode(secret: string, timestamp = Date.now()) {
   return String(binary % 1_000_000).padStart(6, '0');
 }
 export function verifyTotp(secret: string, code: string, timestamp = Date.now()) {
-  if (!/^\\d{6}$/.test(code)) return false;
+  if (!/^\d{6}$/.test(code)) return false;
   try {
     return [-1, 0, 1].some((step) => safeEqual(totpCode(secret, timestamp + step * 30_000), code));
   } catch { return false; }
