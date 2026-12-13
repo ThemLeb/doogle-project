@@ -51,10 +51,20 @@ try {
 
   const existingRole = await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'doogle_api'");
   const quotedPassword = await client.query('SELECT quote_literal($1) AS value', [apiPassword]);
+  // Render's admin user is not a superuser, so it may not name SUPERUSER-level attributes
+  // (even NO* ones). New roles default to all of them off; we verify that below instead.
+  const passwordLiteral = quotedPassword.rows[0].value;
   if (existingRole.rowCount) {
-    await client.query(`ALTER ROLE doogle_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD ${quotedPassword.rows[0].value}`);
+    await client.query(`ALTER ROLE doogle_api LOGIN PASSWORD ${passwordLiteral}`);
   } else {
-    await client.query(`CREATE ROLE doogle_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD ${quotedPassword.rows[0].value}`);
+    await client.query(`CREATE ROLE doogle_api LOGIN PASSWORD ${passwordLiteral}`);
+  }
+  const roleCheck = await client.query(
+    "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = 'doogle_api'",
+  );
+  const roleFlags = roleCheck.rows[0];
+  if (!roleFlags || roleFlags.rolsuper || roleFlags.rolcreatedb || roleFlags.rolcreaterole || roleFlags.rolbypassrls) {
+    throw new Error('doogle_api must not have superuser, createdb, createrole or bypassrls privileges');
   }
   await client.query('GRANT doogle_app TO doogle_api');
   await client.query("SELECT pg_advisory_unlock(hashtext('doogle-staging-migrations'))");
