@@ -537,8 +537,8 @@ export function createApp(d: Deps) {
     const q = page.extend({ q: z.string().trim().max(80).optional(), status: z.enum(['pending', 'active', 'suspended', 'deleted']).optional(), accountType: z.enum(['job_seeker', 'job_poster', 'admin']).optional() }).parse(req.query);
     const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT u.id, u.email, right(u.mobile, 3) AS "mobileEnd", u.account_type AS "accountType", u.status, u.risk_score AS "riskScore", u.created_at AS "createdAt", u.last_login_at AS "lastLoginAt", p.full_name AS "fullName"
       FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
-      WHERE u.deleted_at IS NULL AND ($1::text IS NULL OR u.email::text ILIKE '%'||$1||'%' OR p.full_name ILIKE '%'||$1||'%') AND ($2::text IS NULL OR u.status::text=$2) AND ($3::text IS NULL OR u.account_type::text=$3)
-      ORDER BY u.created_at DESC LIMIT $4 OFFSET $5`, [q.q ? q.q.replace(/[\\%_]/g, '\\$&') : null, q.status ?? null, q.accountType ?? null, q.limit, (q.page - 1) * q.limit]));
+      WHERE u.deleted_at IS NULL AND ($6::boolean OR (u.account_type <> 'admin' AND NOT EXISTS (SELECT 1 FROM user_roles owner_role WHERE owner_role.user_id = u.id AND owner_role.role::text = 'super_admin'))) AND ($1::text IS NULL OR u.email::text ILIKE '%'||$1||'%' OR p.full_name ILIKE '%'||$1||'%') AND ($2::text IS NULL OR u.status::text=$2) AND ($3::text IS NULL OR u.account_type::text=$3)
+      ORDER BY u.created_at DESC LIMIT $4 OFFSET $5`, [q.q ? q.q.replace(/[\\%_]/g, '\\$&') : null, q.status ?? null, q.accountType ?? null, q.limit, (q.page - 1) * q.limit, u.roles.includes('super_admin')]));
     await auditStaff(u, req, 'view_user_list', 'users', undefined, { q: q.q ?? null, status: q.status ?? null, returned: r.rowCount });
     res.json({ page: q.page, results: r.rows });
   }));
@@ -547,6 +547,8 @@ export function createApp(d: Deps) {
     const b = z.object({ status: z.enum(['suspended', 'active']), reason: z.string().trim().min(3).max(500) }).parse(req.body);
     if (id === u.id) throw new HttpError(422, 'You cannot change your own account status');
     await tx(pool, ctxOf(u), async (c) => {
+      const ownerTarget = await c.query(`SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'`, [id]);
+      if (ownerTarget.rowCount && !u.roles.includes('super_admin')) throw new HttpError(404, 'User not found or cannot change status');
       const r = await c.query(`UPDATE users SET status=$2::account_status WHERE id=$1 AND status IN ('active','suspended') AND deleted_at IS NULL
         AND ($2 = 'suspended' OR (email_verified_at IS NOT NULL AND mobile_verified_at IS NOT NULL AND adult_confirmed_at IS NOT NULL)) RETURNING id`, [id, b.status]);
       if (!r.rows[0]) throw new HttpError(404, 'User not found or cannot change status');
@@ -589,7 +591,7 @@ export function createApp(d: Deps) {
     res.json({ ok: true });
   }));
   app.get('/admin/audit-log', h(async (req, res) => {
-    const u = staff(req, ['super_admin', 'security_admin']);
+    const u = staff(req, ['super_admin']);
     const q = page.extend({ entityType: z.string().max(60).optional(), entityId: z.string().max(80).optional(), actorId: uuid.optional(), action: z.string().max(60).optional() }).parse(req.query);
     const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT id::text AS id, actor_id AS "actorId", actor_role AS "actorRole", action, entity_type AS "entityType", entity_id AS "entityId", before_state AS "before", after_state AS "after", created_at AS "createdAt"
       FROM audit_logs WHERE ($1::text IS NULL OR entity_type=$1) AND ($2::text IS NULL OR entity_id=$2) AND ($3::uuid IS NULL OR actor_id=$3) AND ($4::text IS NULL OR action=$4)
