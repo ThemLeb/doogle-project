@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 
 type Message = { from: 'user' | 'helper'; text: string; links?: { label: string; href: string }[] };
@@ -29,7 +29,7 @@ export default function HelpChatbot() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
-  function send(event: React.FormEvent) {
+  function send(event: FormEvent) {
     event.preventDefault();
     const text = input.trim();
     if (!text) return;
