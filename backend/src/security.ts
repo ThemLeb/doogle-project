@@ -63,9 +63,17 @@ export function totpCode(secret: string, timestamp = Date.now()) {
   const binary = ((digest[offset] & 0x7f) << 24) | ((digest[offset + 1] & 0xff) << 16) | ((digest[offset + 2] & 0xff) << 8) | (digest[offset + 3] & 0xff);
   return String(binary % 1_000_000).padStart(6, '0');
 }
-export function verifyTotp(secret: string, code: string, timestamp = Date.now()) {
-  if (!/^\d{6}$/.test(code)) return false;
+export function matchingTotpStep(secret: string, code: string, timestamp = Date.now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   try {
-    return [-1, 0, 1].some((step) => safeEqual(totpCode(secret, timestamp + step * 30_000), code));
-  } catch { return false; }
+    const current = Math.floor(timestamp / 30_000);
+    for (const drift of [-1, 0, 1]) {
+      const candidate = current + drift;
+      if (candidate > 0 && safeEqual(totpCode(secret, candidate * 30_000), code)) return candidate;
+    }
+  } catch { return null; }
+  return null;
+}
+export function verifyTotp(secret: string, code: string, timestamp = Date.now()) {
+  return matchingTotpStep(secret, code, timestamp) !== null;
 }
