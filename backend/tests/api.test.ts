@@ -244,4 +244,9 @@ test('owner bootstrap, passkey registration options, and TOTP fallback are scope
     code: totpCode(setup.body.secret, Date.now() + 30_000),
   });
   assert.equal(fallback.status, 200);
+  const replay = await ownerNext.call('POST', '/auth/totp/verify', {
+    challenge: nextLogin.body.challenge,
+    code: totpCode(setup.body.secret, Date.now() + 30_000),
+  });
+  assert.equal(replay.status, 401);
 });
