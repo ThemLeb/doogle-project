@@ -3,9 +3,11 @@
 import { useEffect, useState } from 'react';
 import { api, errorText } from '../lib/api';
 import { Field, Msg } from './Ui';
+import { createPasskey, type WebAuthnCreationOptions } from '../lib/webauthn';
 
 type Status = { enabled: boolean; pending: boolean };
-export default function SecuritySettings() {
+type Passkey = { id: string; name: string; createdAt: string; lastUsedAt: string | null };
+export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmin?: boolean }) {
   const [status, setStatus] = useState<Status>({ enabled: false, pending: false });
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -13,8 +15,11 @@ export default function SecuritySettings() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [passkeyName, setPasskeyName] = useState('Doogle passkey');
   async function refresh() { setStatus(await api<Status>('/me/mfa/totp')); }
-  useEffect(() => { refresh().catch((e) => setError(errorText(e))); }, []);
+  async function refreshPasskeys() { if (isSuperAdmin) setPasskeys(await api<Passkey[]>('/me/mfa/passkeys')); }
+  useEffect(() => { refresh().catch((e) => setError(errorText(e))); if (isSuperAdmin) refreshPasskeys().catch((e) => setError(errorText(e))); }, [isSuperAdmin]);
   async function start() {
     setError(''); setNotice(''); setBusy(true);
     try {
@@ -30,6 +35,24 @@ export default function SecuritySettings() {
       await refresh();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
+  async function registerPasskey() {
+    setError(''); setNotice(''); setBusy(true);
+    try {
+      const options = await api<WebAuthnCreationOptions>('/me/mfa/passkeys/register/options', { method: 'POST', json: {} });
+      const credential = await createPasskey(options);
+      await api('/me/mfa/passkeys/register/verify', { method: 'POST', json: { challenge: options.challenge, credential, name: passkeyName } });
+      setNotice('Passkey added. Store access to this credential safely and keep your authenticator fallback available.');
+      await refreshPasskeys();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function revokePasskey(id: string) {
+    if (!window.confirm('Remove this passkey from your owner account?')) return;
+    setError(''); setNotice(''); setBusy(true);
+    try {
+      await api('/me/mfa/passkeys/' + id, { method: 'DELETE' });
+      setNotice('Passkey removed.'); await refreshPasskeys();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
   async function disable() {
     setError(''); setNotice(''); setBusy(true);
     try {
@@ -40,6 +63,16 @@ export default function SecuritySettings() {
   return <section style={{ display: 'grid', gap: 12 }}>
     <p className="mut">Use an authenticator app for a six-digit sign-in code. Doogle encrypts the setup key in its database. This is not a passkey; protect your authenticator device and keep a separate secure recovery method.</p>
     {error && <Msg kind="error">{error}</Msg>}{notice && <Msg kind="ok">{notice}</Msg>}
+    {isSuperAdmin && <div className="safebox" style={{ display: 'grid', gap: 10 }}>
+      <div><b>Owner passkeys</b><p className="mut">Passkeys verify the Doogle origin and require device user verification. Register at least two independent passkeys and keep TOTP available as a fallback.</p></div>
+      {passkeys.map((key) => <div key={key.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span><b>{key.name}</b><small className="mut" style={{ display: 'block' }}>Added {new Date(key.createdAt).toLocaleDateString()}</small></span>
+        <button className="btn bs" type="button" disabled={busy} onClick={() => void revokePasskey(key.id)}>Remove</button>
+      </div>)}
+      <Field label="Name for this passkey" id="owner-passkey-name" value={passkeyName} onChange={(e) => setPasskeyName(e.target.value.slice(0, 80))} />
+      <button className="btn bp" type="button" disabled={busy || !status.enabled || !passkeyName.trim()} onClick={() => void registerPasskey()}>{busy ? 'Working…' : 'Add a passkey'}</button>
+      {!status.enabled && <small className="mut">Enable your authenticator before adding a passkey.</small>}
+    </div>}
     {status.enabled ? <>
       <span className="tag ok">Authenticator enabled</span>
       <Field label="Current password" id="mfa-disable-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
