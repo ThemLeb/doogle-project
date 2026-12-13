@@ -39,7 +39,7 @@ projects:
             name: doogle-staging-web
             runtime: node
             plan: free
-            buildCommand: cd web && npm ci && npm run build
+            buildCommand: cd web && npm ci --include=dev && npm run build
             startCommand: cd web && npx next start -H 0.0.0.0 -p $PORT
             healthCheckPath: /
             envVars:
