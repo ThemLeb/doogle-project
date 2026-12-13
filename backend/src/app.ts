@@ -251,7 +251,7 @@ export function createApp(d: Deps) {
     res.setHeader('Cache-Control', 'no-store').json({ secret, otpauthUri, expiresInSeconds: 900 });
   }));
   auth_.post('/totp/enroll/confirm', mfaLimiter, h(async (req, res) => {
-    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\\d{6}$/) }).parse(req.body);
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
     const encryptionKey = config.MFA_ENCRYPTION_KEY;
     if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
     const token = newToken();
