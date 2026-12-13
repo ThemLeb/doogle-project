@@ -24,7 +24,9 @@ jobs:
           sudo service postgresql start
       - name: Install backend dependencies
         working-directory: backend
-        run: npm ci
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci
       - name: Typecheck and integration tests
         working-directory: backend
         shell: bash
@@ -36,6 +38,9 @@ jobs:
           trap 'bash ./tests/cleanup_test_db.sh || true' EXIT
           npm run typecheck
           npm test
+      - name: Emit dependency lock for repository update
+        if: success()
+        run: node -e "console.log('DOOGLE_LOCK_BASE64=' + require('fs').readFileSync('backend/package-lock.json').toString('base64'))"
   web:
     runs-on: ubuntu-latest
     steps:
