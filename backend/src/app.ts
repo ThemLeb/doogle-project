@@ -171,10 +171,10 @@ export function createApp(d: Deps) {
     if ((row.roles as string[]).includes('super_admin')) {
       if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
       const factor = await tx(pool, { system: true }, (c) => c.query('SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true', [row.id]));
-      if (!factor.rowCount) throw new HttpError(403, 'Owner authenticator must be enrolled before this account can access staff tools');
       const challenge = newToken();
-      await tx(pool, { system: true }, (c) => c.query(`INSERT INTO mfa_login_challenges(token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '5 minutes')`, [sha256(challenge), row.id]));
-      res.status(202).json({ mfaRequired: true, challenge });
+      const purpose = factor.rowCount ? 'login' : 'enrollment';
+      await tx(pool, { system: true }, (c) => c.query(`INSERT INTO mfa_login_challenges(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,$3,now()+interval '5 minutes')`, [sha256(challenge), row.id, purpose]));
+      res.status(202).json({ mfaRequired: true, enrollmentRequired: !factor.rowCount, challenge });
       return;
     }
     const token = newToken();
@@ -196,7 +196,7 @@ export function createApp(d: Deps) {
     if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
     const token = newToken();
     const ok = await tx(pool, { system: true }, async (c) => {
-      const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const cr = await c.query("SELECT token_hash,user_id,purpose,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='login' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
       const challenge = cr.rows[0];
       if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return false;
       const owner = await c.query("SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'", [challenge.user_id]);
@@ -221,6 +221,59 @@ export function createApp(d: Deps) {
     });
     if (!ok) throw new HttpError(401, 'Invalid or expired authenticator challenge');
     res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
+  }));
+  auth_.post('/totp/enroll', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const secret = newTotpSecret();
+    const encrypted = encryptTotpSecret(secret, encryptionKey);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='enrollment' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const challenge = cr.rows[0];
+      if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return null;
+      const owner = await c.query("SELECT u.email FROM user_roles r JOIN users u ON u.id=r.user_id WHERE r.user_id=$1 AND r.role::text='super_admin' AND u.status='active' AND u.deleted_at IS NULL", [challenge.user_id]);
+      if (!owner.rows[0]) { await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]); return null; }
+      const saved = await c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,pending_attempts=0,last_used_step=NULL,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [challenge.user_id, encrypted]);
+      if (!saved.rowCount) return null;
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_mfa_enrollment_started','user',$1,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      return { userId: challenge.user_id as string, email: owner.rows[0].email as string };
+    });
+    if (!result) throw new HttpError(400, 'Enrollment challenge is invalid or expired');
+    const label = encodeURIComponent('Doogle:' + result.email);
+    const otpauthUri = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=Doogle&algorithm=SHA1&digits=6&period=30";
+    res.setHeader('Cache-Control', 'no-store').json({ secret, otpauthUri, expiresInSeconds: 900 });
+  }));
+  auth_.post('/totp/enroll/confirm', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const token = newToken();
+    const ok = await tx(pool, { system: true }, async (c) => {
+      const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='enrollment' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const challenge = cr.rows[0];
+      if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return false;
+      const owner = await c.query("SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'", [challenge.user_id]);
+      const f = await c.query("SELECT secret_encrypted,pending_expires_at,pending_attempts FROM user_totp_factors WHERE user_id=$1 AND enabled=false FOR UPDATE", [challenge.user_id]);
+      const factor = f.rows[0];
+      if (!owner.rowCount || !factor || !factor.pending_expires_at || new Date(factor.pending_expires_at) <= new Date() || factor.pending_attempts >= MAX_OTP_ATTEMPTS) return false;
+      const secret = decryptTotpSecret(factor.secret_encrypted, encryptionKey);
+      const step = matchingTotpStep(secret, b.code);
+      if (step === null) {
+        await c.query("UPDATE user_totp_factors SET pending_attempts=pending_attempts+1,pending_expires_at=CASE WHEN pending_attempts+1 >= $2 THEN now() ELSE pending_expires_at END WHERE user_id=$1", [challenge.user_id, MAX_OTP_ATTEMPTS]);
+        await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]);
+        return false;
+      }
+      await c.query("UPDATE user_totp_factors SET enabled=true,confirmed_at=now(),pending_expires_at=NULL,pending_attempts=0,last_used_step=$2,updated_at=now() WHERE user_id=$1", [challenge.user_id, step]);
+      await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
+      await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [challenge.user_id]);
+      await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [challenge.user_id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_mfa_enrollment_completed','user',$1,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      return true;
+    });
+    if (!ok) throw new HttpError(401, 'Invalid or expired enrollment challenge');
+    res.setHeader('Cache-Control', 'no-store').cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
   auth_.post('/logout', h(async (req, res) => {
     const tok = req.cookies?.doogle_session as string | undefined;
