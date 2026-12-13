@@ -2,6 +2,8 @@ name: Verify Doogle
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [codex/owner-admin-security-review]
   workflow_dispatch:
 permissions:
   contents: read
