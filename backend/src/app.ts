@@ -10,7 +10,7 @@ import type pg from 'pg';
 import type { Config } from './config.js';
 import { tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
-import { decryptTotpSecret, encryptTotpSecret, fakeVerify, hashPassword, newOtp, newToken, newTotpSecret, otpHash, passwordOk, safeEqual, sha256, verifyPassword, verifyTotp } from './security.js';
+import { decryptTotpSecret, encryptTotpSecret, fakeVerify, hashPassword, newOtp, newToken, newTotpSecret, otpHash, passwordOk, safeEqual, sha256, verifyPassword, verifyTotp, matchingTotpStep } from './security.js';
 import { registerIdentityRoutes } from './identity.js';
 
 export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
@@ -198,17 +198,20 @@ export function createApp(d: Deps) {
       const challenge = cr.rows[0];
       if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return false;
       const owner = await c.query("SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'", [challenge.user_id]);
-      const factor = await c.query("SELECT secret_encrypted FROM user_totp_factors WHERE user_id=$1 AND enabled=true", [challenge.user_id]);
+      const factor = await c.query("SELECT secret_encrypted,last_used_step FROM user_totp_factors WHERE user_id=$1 AND enabled=true", [challenge.user_id]);
       if (!owner.rowCount || !factor.rows[0]) {
         await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
         return false;
       }
       const encryptionKey = config.MFA_ENCRYPTION_KEY;
       const secret = decryptTotpSecret(factor.rows[0].secret_encrypted, encryptionKey);
-      if (!verifyTotp(secret, b.code)) {
+      const step = matchingTotpStep(secret, b.code);
+      if (step === null || (factor.rows[0].last_used_step !== null && step <= Number(factor.rows[0].last_used_step))) {
         await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]);
         return false;
       }
+      const used = await c.query("UPDATE user_totp_factors SET last_used_step=$2 WHERE user_id=$1 AND COALESCE(last_used_step,0)<$2", [challenge.user_id, step]);
+      if (!used.rowCount) { await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]); return false; }
       await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
       await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [challenge.user_id]);
       await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
@@ -266,7 +269,7 @@ export function createApp(d: Deps) {
     if (!account.rows[0] || !(await verifyPassword(account.rows[0].password_hash, b.password))) throw new HttpError(401, 'Current password is incorrect');
     const secret = newTotpSecret();
     const encrypted = encryptTotpSecret(secret, encryptionKey);
-    const saved = await tx(pool, { system: true }, (c) => c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [u.id, encrypted]));
+    const saved = await tx(pool, { system: true }, (c) => c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,pending_attempts=0,last_used_step=NULL,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [u.id, encrypted]));
     if (!saved.rowCount) throw new HttpError(409, 'An authenticator is already enabled');
     const label = encodeURIComponent('Doogle:' + account.rows[0].email);
     const uri = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=Doogle&algorithm=SHA1&digits=6&period=30";
@@ -277,12 +280,13 @@ export function createApp(d: Deps) {
     const encryptionKey = config.MFA_ENCRYPTION_KEY;
     if (!encryptionKey) throw new HttpError(503, 'Authenticator enrollment is not configured');
     const result = await tx(pool, { system: true }, async (c) => {
-      const f = await c.query("SELECT secret_encrypted,enabled,pending_expires_at FROM user_totp_factors WHERE user_id=$1 FOR UPDATE", [u.id]);
+      const f = await c.query("SELECT secret_encrypted,enabled,pending_expires_at,pending_attempts FROM user_totp_factors WHERE user_id=$1 FOR UPDATE", [u.id]);
       const row = f.rows[0];
-      if (!row || row.enabled || !row.pending_expires_at || new Date(row.pending_expires_at) <= new Date()) return false;
+      if (!row || row.enabled || !row.pending_expires_at || new Date(row.pending_expires_at) <= new Date() || row.pending_attempts >= MAX_OTP_ATTEMPTS) return false;
       const secret = decryptTotpSecret(row.secret_encrypted, encryptionKey);
-      if (!verifyTotp(secret, b.code)) return false;
-      await c.query("UPDATE user_totp_factors SET enabled=true,confirmed_at=now(),pending_expires_at=NULL,updated_at=now() WHERE user_id=$1", [u.id]);
+      const step = matchingTotpStep(secret, b.code);
+      if (step === null) { await c.query("UPDATE user_totp_factors SET pending_attempts=pending_attempts+1,pending_expires_at=CASE WHEN pending_attempts+1 >= $2 THEN now() ELSE pending_expires_at END WHERE user_id=$1", [u.id, MAX_OTP_ATTEMPTS]); return false; }
+      await c.query("UPDATE user_totp_factors SET enabled=true,confirmed_at=now(),pending_expires_at=NULL,pending_attempts=0,last_used_step=$2,updated_at=now() WHERE user_id=$1", [u.id, step]);
       return true;
     });
     if (!result) throw new HttpError(400, 'Invalid code or enrollment expired. Start again.');
