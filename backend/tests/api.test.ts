@@ -6,11 +6,11 @@ import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { makePool } from '../src/db.js';
-import { hashPassword } from '../src/security.js';
+import { hashPassword, totpCode } from '../src/security.js';
 import { MemoryNotifier, allowAllCaptcha } from '../src/providers.js';
 
 const ORIGIN = 'http://localhost:3000';
-const env = { NODE_ENV: 'test', DATABASE_URL: process.env.TEST_DATABASE_URL!, OTP_SECRET: 'x'.repeat(40), AUTH_RATE_MAX: '1000', ALLOWED_ORIGIN: ORIGIN } as NodeJS.ProcessEnv;
+const env = { NODE_ENV: 'test', DATABASE_URL: process.env.TEST_DATABASE_URL!, OTP_SECRET: 'x'.repeat(40), MFA_ENCRYPTION_KEY: 'a'.repeat(64), AUTH_RATE_MAX: '1000', ALLOWED_ORIGIN: ORIGIN } as NodeJS.ProcessEnv;
 const notifier = new MemoryNotifier();
 const pool = makePool(env.DATABASE_URL!);
 const admin = new pg.Pool({ connectionString: process.env.TEST_ADMIN_DATABASE_URL });
@@ -203,4 +203,43 @@ test('reference data endpoint lists provinces, categories and skills', async () 
   assert.equal(r.body.provinces.length, 9);
   assert.equal(r.body.categories.length, 17);
   assert.ok(r.body.skills.length >= 20);
+});
+
+test('owner bootstrap, passkey registration options, and TOTP fallback are scoped to the verified owner', async () => {
+  const ownerEmail = `owner${rnd}@test.local`;
+  const ownerPassword = 'OwnerPassw0rdSecure';
+  const ownerHash = await hashPassword(ownerPassword);
+  const ownerId = (await admin.query(
+    "INSERT INTO users(email,mobile,password_hash,account_type,status,email_verified_at,mobile_verified_at) VALUES ($1,$2,$3,'job_poster','active',now(),now()) RETURNING id",
+    [ownerEmail, `+2787${rnd}`, ownerHash],
+  )).rows[0].id as string;
+  await admin.query("INSERT INTO user_profiles(user_id,full_name) VALUES ($1,'Themba Lebese')", [ownerId]);
+  await admin.query("INSERT INTO user_roles(user_id,role) VALUES ($1,'super_admin')", [ownerId]);
+
+  const passwordLogin = await anon.call('POST', '/auth/login', { email: ownerEmail, password: ownerPassword });
+  assert.equal(passwordLogin.status, 202);
+  assert.equal(passwordLogin.body.enrollmentRequired, true);
+  const challenge = passwordLogin.body.challenge as string;
+  const setup = await anon.call('POST', '/auth/totp/enroll', { challenge });
+  assert.equal(setup.status, 200);
+  assert.ok(setup.body.secret);
+  const enrolled = await anon.call('POST', '/auth/totp/enroll/confirm', { challenge, code: totpCode(setup.body.secret) });
+  assert.equal(enrolled.status, 200);
+
+  const owner = client();
+  const registration = await owner.call('POST', '/me/mfa/passkeys/register/options', {});
+  assert.equal(registration.status, 200);
+  assert.equal(registration.body.rp.id, 'localhost');
+  assert.ok(registration.body.challenge);
+  assert.deepEqual(registration.body.excludeCredentials, []);
+
+  const nextLogin = await anon.call('POST', '/auth/login', { email: ownerEmail, password: ownerPassword });
+  assert.equal(nextLogin.status, 202);
+  assert.equal(nextLogin.body.enrollmentRequired, false);
+  assert.equal(nextLogin.body.passkeyAvailable, false);
+  const fallback = await anon.call('POST', '/auth/totp/verify', {
+    challenge: nextLogin.body.challenge,
+    code: totpCode(setup.body.secret, Date.now() + 30_000),
+  });
+  assert.equal(fallback.status, 200);
 });
