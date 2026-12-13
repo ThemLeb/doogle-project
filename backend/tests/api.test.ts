@@ -225,7 +225,7 @@ test('owner bootstrap, passkey registration options, and TOTP fallback are scope
   assert.equal(setup.status, 200);
   assert.ok(setup.body.secret);
   const enrolled = await ownerLogin.call('POST', '/auth/totp/enroll/confirm', { challenge, code: totpCode(setup.body.secret) });
-  assert.equal(enrolled.status, 200);
+  assert.equal(enrolled.status, 200, JSON.stringify({ body: enrolled.body, codeLength: totpCode(setup.body.secret).length }));
 
   const owner = client();
   const registration = await owner.call('POST', '/me/mfa/passkeys/register/options', {});
