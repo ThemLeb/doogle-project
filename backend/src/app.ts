@@ -192,7 +192,8 @@ export function createApp(d: Deps) {
   }));
   auth_.post('/totp/verify', mfaLimiter, h(async (req, res) => {
     const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
-    if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
     const token = newToken();
     const ok = await tx(pool, { system: true }, async (c) => {
       const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
@@ -204,7 +205,6 @@ export function createApp(d: Deps) {
         await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
         return false;
       }
-      const encryptionKey = config.MFA_ENCRYPTION_KEY;
       const secret = decryptTotpSecret(factor.rows[0].secret_encrypted, encryptionKey);
       const step = matchingTotpStep(secret, b.code);
       if (step === null || (factor.rows[0].last_used_step !== null && step <= Number(factor.rows[0].last_used_step))) {
