@@ -189,6 +189,35 @@ export function createApp(d: Deps) {
     if (suspicious) await trySend(() => notifier.sendEmail(b.email, 'New Doogle sign-in', 'We noticed a sign-in from a new network. If this was not you, reset your password and log out of all devices.'));
     res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
+  auth_.post('/totp/verify', h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const token = newToken();
+    const ok = await tx(pool, { system: true }, async (c) => {
+      const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const challenge = cr.rows[0];
+      if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return false;
+      const owner = await c.query("SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'", [challenge.user_id]);
+      const factor = await c.query("SELECT secret_encrypted FROM user_totp_factors WHERE user_id=$1 AND enabled=true", [challenge.user_id]);
+      if (!owner.rowCount || !factor.rows[0]) {
+        await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
+        return false;
+      }
+      const encryptionKey = config.MFA_ENCRYPTION_KEY;
+      const secret = decryptTotpSecret(factor.rows[0].secret_encrypted, encryptionKey);
+      if (!verifyTotp(secret, b.code)) {
+        await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]);
+        return false;
+      }
+      await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
+      await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [challenge.user_id]);
+      await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [challenge.user_id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      return true;
+    });
+    if (!ok) throw new HttpError(401, 'Invalid or expired authenticator challenge');
+    res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
+  }));
   auth_.post('/logout', h(async (req, res) => {
     const tok = req.cookies?.doogle_session as string | undefined;
     if (tok) await tx(pool, { system: true }, (c) => c.query('UPDATE user_sessions SET revoked_at = now() WHERE token_hash=$1', [sha256(tok)]));
