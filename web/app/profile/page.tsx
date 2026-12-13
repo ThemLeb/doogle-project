@@ -20,7 +20,7 @@ export default function Profile() {
     {tab === 'details' && <ProfileDetails />}
     {tab === 'skills' && <ProfileSkills />}
     {tab === 'verify' && <ProfileVerification />}
-    {tab === 'security' && <SecuritySettings />}
+    {tab === 'security' && <SecuritySettings isSuperAdmin={me.roles.includes('super_admin')} />}
     <Link href="/account/privacy" className="mut">Privacy and data requests</Link>
   </div></main>);
 }
