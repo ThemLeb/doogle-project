@@ -155,7 +155,7 @@ export function createApp(d: Deps) {
     const b = z.object({ email, password: z.string().max(128), captchaToken: z.string().optional() }).parse(req.body);
     if (!(await d.captcha(b.captchaToken, req.ip))) throw new HttpError(400, 'Bot check failed');
     const generic = new HttpError(401, 'Incorrect email or password');
-    const row = (await tx(pool, { system: true }, (c) => c.query('SELECT id, password_hash, status, failed_login_count, locked_until FROM users WHERE email=$1 AND deleted_at IS NULL', [b.email]))).rows[0];
+    const row = (await tx(pool, { system: true }, (c) => c.query(`SELECT id, password_hash, status, failed_login_count, locked_until, ARRAY(SELECT role::text FROM user_roles WHERE user_id=users.id) AS roles FROM users WHERE email=$1 AND deleted_at IS NULL`, [b.email]))).rows[0];
     if (!row) { await fakeVerify(b.password); throw generic; }
     if (row.locked_until && new Date(row.locked_until) > new Date()) throw new HttpError(429, 'Too many attempts. Try again later.');
     const ok = await verifyPassword(row.password_hash, b.password);
@@ -167,6 +167,15 @@ export function createApp(d: Deps) {
       throw generic;
     }
     if (row.status !== 'active') throw new HttpError(403, 'Please verify your email and mobile number first');
+    if ((row.roles as string[]).includes('super_admin')) {
+      if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
+      const factor = await tx(pool, { system: true }, (c) => c.query('SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true', [row.id]));
+      if (!factor.rowCount) throw new HttpError(403, 'Owner authenticator must be enrolled before this account can access staff tools');
+      const challenge = newToken();
+      await tx(pool, { system: true }, (c) => c.query(`INSERT INTO mfa_login_challenges(token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '5 minutes')`, [sha256(challenge), row.id]));
+      res.status(202).json({ mfaRequired: true, challenge });
+      return;
+    }
     const token = newToken();
     const suspicious = await tx(pool, { system: true }, async (c) => {
       const seen = await c.query(`SELECT count(*) FILTER (WHERE success) AS total, count(*) FILTER (WHERE success AND ip = $2::inet) AS same FROM login_events WHERE user_id=$1`, [row.id, req.ip ?? null]);
