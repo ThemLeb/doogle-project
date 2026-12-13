@@ -67,7 +67,7 @@ export function createApp(d: Deps) {
   const auth = (req: Req) => { if (!req.user) throw new HttpError(401, 'Please log in'); return req.user; };
   const asType = (req: Req, t: User['accountType']) => { const u = auth(req); if (u.accountType !== t) throw new HttpError(403, 'Not allowed for this account type'); return u; };
   const ctxOf = (u: User): Ctx => ({ userId: u.id, staff: u.roles.length > 0, role: u.accountType });
-  const cookieOpts = { httpOnly: true, sameSite: 'strict' as const, secure: config.NODE_ENV === 'production', path: '/' };
+  const cookieOpts = { httpOnly: true, sameSite: 'strict' as const, secure: config.NODE_ENV === 'production' || config.COOKIE_SECURE === 'true', path: '/' };
 
   const trySend = async (fn: () => Promise<void>) => { try { await fn(); return true; } catch (e) { console.error('message delivery failed:', (e as Error).message); return false; } };
   async function issueOtp(c: pg.PoolClient, userId: string, purpose: string) {
@@ -640,3 +640,4 @@ export function createApp(d: Deps) {
   });
   return app;
 }
+
