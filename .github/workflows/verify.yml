@@ -29,7 +29,10 @@ jobs:
         working-directory: backend
         shell: bash
         run: |
-          source <(bash ./tests/setup_test_db.sh)
+          bash ./tests/setup_test_db.sh > "$RUNNER_TEMP/doogle-test-env.sh"
+          source "$RUNNER_TEMP/doogle-test-env.sh"
+          test -n "$TEST_DATABASE_URL"
+          test -n "$TEST_ADMIN_DATABASE_URL"
           trap 'bash ./tests/cleanup_test_db.sh || true' EXIT
           npm run typecheck
           npm test
