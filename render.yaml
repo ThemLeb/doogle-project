@@ -1,49 +1,53 @@
-services:
-  - type: web
-    name: doogle-staging-api
-    runtime: node
-    plan: free
-    buildCommand: cd backend && npm ci && npm run build
-    startCommand: cd backend && npm run start:staging
-    healthCheckPath: /ready
-    envVars:
-      - key: NODE_ENV
-        value: development
-      - key: DATABASE_ADMIN_URL
-        fromDatabase:
-          name: doogle-staging-db
-          property: connectionString
-      - key: DOOGLE_API_DB_PASSWORD
-        generateValue: true
-      - key: OTP_SECRET
-        generateValue: true
-      - key: ALLOWED_ORIGIN
-        fromService:
-          name: doogle-staging-web
-          type: web
-          envVarKey: RENDER_EXTERNAL_URL
-      - key: TRUST_PROXY_HOPS
-        value: "1"
-      - key: COOKIE_SECURE
-        value: "true"
-      - key: TERMS_VERSION
-        value: draft-1
-      - key: PRIVACY_VERSION
-        value: draft-1
+projects:
+  - name: My project
+    environments:
+      - name: Staging
+        services:
+          - type: web
+            name: doogle-staging-api
+            runtime: node
+            plan: free
+            buildCommand: cd backend && npm ci && npm run build
+            startCommand: cd backend && npm run start:staging
+            healthCheckPath: /ready
+            envVars:
+              - key: NODE_ENV
+                value: development
+              - key: DATABASE_ADMIN_URL
+                fromDatabase:
+                  name: doogle-staging-db
+                  property: connectionString
+              - key: DOOGLE_API_DB_PASSWORD
+                generateValue: true
+              - key: OTP_SECRET
+                generateValue: true
+              - key: ALLOWED_ORIGIN
+                fromService:
+                  name: doogle-staging-web
+                  type: web
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: TRUST_PROXY_HOPS
+                value: "1"
+              - key: COOKIE_SECURE
+                value: "true"
+              - key: TERMS_VERSION
+                value: draft-1
+              - key: PRIVACY_VERSION
+                value: draft-1
 
-  - type: web
-    name: doogle-staging-web
-    runtime: node
-    plan: free
-    buildCommand: cd web && npm ci && npm run build
-    startCommand: cd web && npx next start -H 0.0.0.0 -p $PORT
-    healthCheckPath: /
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: API_HOSTPORT
-        fromService:
-          name: doogle-staging-api
-          type: web
-          property: hostport
+          - type: web
+            name: doogle-staging-web
+            runtime: node
+            plan: free
+            buildCommand: cd web && npm ci && npm run build
+            startCommand: cd web && npx next start -H 0.0.0.0 -p $PORT
+            healthCheckPath: /
+            envVars:
+              - key: NODE_ENV
+                value: production
+              - key: API_HOSTPORT
+                fromService:
+                  name: doogle-staging-api
+                  type: web
+                  property: hostport
 
