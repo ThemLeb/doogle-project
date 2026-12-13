@@ -94,7 +94,7 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
       const own = await c.query(`SELECT user_id FROM verification_records WHERE id=$1 AND kind='identity'`, [id]);
       if (!own.rows[0]) throw new HttpError(404, 'Verification not found');
       if (own.rows[0].user_id === u.id) throw new HttpError(403, 'You cannot review your own identity check');
-      const r = await c.query(
+      const r: any = await c.query(
         `UPDATE verification_records SET state = $2::verification_state, note = COALESCE($3, note), reviewed_by = $4, reviewed_at = now(),
            expires_at = CASE WHEN $5::boolean THEN now() + interval '2 years' ELSE NULL END
          WHERE id=$1 AND kind='identity' AND state='pending' RETURNING id`,
