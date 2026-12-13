@@ -23,6 +23,16 @@ export default function JobPage() {
         <div style={{ margin: '20px 0', fontSize: 22, fontWeight: 700 }}>{job.budget_max ? money(job.budget_max) : 'Negotiable'} <span className="mut" style={{ fontSize: 15, fontWeight: 400 }}>{job.payment_structure}</span></div>
         <p style={{ whiteSpace: 'pre-wrap' }}>{job.description}</p>
         {job.required_skills?.length > 0 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{job.required_skills.map((s: string) => <span key={s} className="tag">{s}</span>)}</div>}
+        <section className="safebox" aria-labelledby="poster-profile-heading" style={{ marginTop: 20 }}>
+          <h2 id="poster-profile-heading" style={{ fontSize: 18, marginTop: 0 }}>About the poster</h2>
+          <b>{job.poster_display_name || 'Doogle member'}</b>
+          {(job.poster_province || job.poster_languages?.length) && <div className="mut" style={{ marginTop: 5 }}>{[job.poster_province, job.poster_languages?.length ? job.poster_languages.join(', ') : null].filter(Boolean).join(' · ')}</div>}
+          {job.poster_bio && <p style={{ marginBottom: 6 }}>{job.poster_bio}</p>}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>{job.poster_basic_verified && <span className="tag ok">Email and mobile verified</span>}{job.poster_identity_verified && <span className="tag ok">Identity verified</span>}</div>
+          {job.poster_review_count > 0 && <div className="mut" style={{ marginTop: 8 }}>{job.poster_review_count} completed-job {job.poster_review_count === 1 ? 'review' : 'reviews'} · average {([job.poster_communication, job.poster_reliability, job.poster_professionalism, job.poster_quality_of_work, job.poster_punctuality].filter((n: unknown) => typeof n === 'number').reduce((sum: number, n: number) => sum + n, 0) / 5).toFixed(1)} / 5</div>}
+          {job.poster_portfolio_url && <a href={job.poster_portfolio_url} target="_blank" rel="noreferrer" style={{ display: 'inline-block', marginTop: 8 }}>View poster portfolio ↗</a>}
+          <small className="mut" style={{ display: 'block', marginTop: 8 }}>Only details the poster chose to make public are shown. Doogle does not guarantee a user or an arrangement.</small>
+        </section>
       </div>
       <div style={{ display: 'grid', gap: 20, alignContent: 'start' }}>
         <div className="card">{!me ? (<><p>Log in to apply.</p><Link className="btn bp" href="/login">Log in</Link></>)
