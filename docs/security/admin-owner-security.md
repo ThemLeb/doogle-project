@@ -6,7 +6,7 @@ The production owner is Themba Lebese. The current repository has an existing `s
 
 Do not grant owner privileges by matching a display name. Before provisioning, verify the exact existing account using an owner-controlled, verified account identifier and a documented identity-confirmation process. Do not put an email, phone, South African identity number, password, MFA seed, or recovery code in source control.
 
-**Owner access is not ready for production.** The branch now requires an enrolled TOTP authenticator after password login for `super_admin`, encrypts the seed using `MFA_ENCRYPTION_KEY`, limits attempts, prevents reuse of a TOTP time-step, and requires a recent MFA-verified session for staff access. TOTP is not phishing-resistant and is not a substitute for WebAuthn/passkeys. Secure recovery, step-up checks on high-impact actions, and owner provisioning are still outstanding. The owner account has not been verified or assigned.
+**Owner access is not ready for production.** The branch now requires password plus TOTP for `super_admin`, encrypts the seed using `MFA_ENCRYPTION_KEY`, limits attempts, prevents TOTP time-step reuse, and requires a recent MFA-verified session for staff access. If the factor is not yet enrolled, a five-minute password-verified challenge allows only authenticator setup and completion of login. TOTP is not phishing-resistant and is not a substitute for WebAuthn/passkeys. The guarded one-time provisioning command and audit table have been added, but must not be run until an operator has independently verified the owner identity, the account has both contact channels verified, and the private MFA key is configured. The owner account has not been verified or assigned.
 
 ## Current role boundaries
 
@@ -20,15 +20,16 @@ Do not grant owner privileges by matching a display name. Before provisioning, v
 
 ## Required before production owner provisioning
 
-1. Identify Themba's verified existing account without relying only on display name.
-2. Add and test WebAuthn/passkey enrollment and assertion with origin/RP-ID validation, challenge expiry and single use, credential revocation, multiple security keys, and secure recovery.
-3. Add and verify step-up authentication for destructive or high-impact owner actions; the current recent-MFA gate protects staff routes but is not a general step-up flow.
-4. Create a one-time audited provisioning process that binds the role only to the verified owner account. No public role grant or routine-admin recovery path.
-5. Configure `MFA_ENCRYPTION_KEY` in Render's private environment before owner MFA enrollment. Never store it in the repository or a handover document.
-6. Enable alerts for owner sign-ins, MFA changes, recovery, role changes, and critical authorizations.
-7. Review platform and database operator access, secrets, backup and recovery, and audit-log retention.
-8. Test that ordinary admins cannot list, impersonate, block, recover, or alter the owner account and cannot view owner-only controls.
-9. Document a delayed succession procedure only after Themba names a successor and independent approver and counsel reviews the process.
+1. Independently verify the owner's identity and exact active Doogle account, including both verified contact channels; record only an opaque case reference.
+2. Configure `DATABASE_ADMIN_URL`, `MFA_ENCRYPTION_KEY`, and `DOOGLE_OWNER_IDENTITY_VERIFIED=true` only in the controlled provisioning environment. Keep these values out of GitHub, logs, and handover notes.
+3. Run `node backend/scripts/provision-owner.mjs` once from a controlled operator workstation. The command checks the one-owner guard, account state and profile name, writes an audit record, and cannot be rerun after success. Do not run it for the provisional account until identity verification is complete.
+4. At first sign-in, complete the password-verified TOTP setup flow. Confirm the new authenticator code before the session is issued.
+5. Add and test WebAuthn/passkey enrollment and assertion with origin/RP-ID validation, challenge expiry and single use, credential revocation, multiple security keys, and secure recovery.
+6. Add and verify step-up authentication for destructive or high-impact owner actions; the current recent-MFA gate protects staff routes but is not a general step-up flow.
+7. Enable alerts for owner sign-ins, MFA changes, recovery, role changes, and critical authorizations.
+8. Review platform and database operator access, secrets, backup and recovery, and audit-log retention.
+9. Test that ordinary admins cannot list, impersonate, block, recover, or alter the owner account and cannot view owner-only controls.
+10. Document a delayed succession procedure only after Themba names a successor and independent approver and counsel reviews the process.
 
 ## Admin action handling
 
