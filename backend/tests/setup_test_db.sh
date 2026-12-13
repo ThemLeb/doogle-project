@@ -6,7 +6,7 @@ set -euo pipefail
 if command -v sudo >/dev/null && sudo -n -u postgres true 2>/dev/null; then
   as_postgres() { sudo -n -u postgres bash -c "$1"; }
 elif command -v su >/dev/null; then
-  as_postgres() { as_postgres "$1"; }
+  as_postgres() { su postgres -c "$1"; }
 else
   echo 'sudo or su access to the postgres OS account is required.' >&2
   exit 1
