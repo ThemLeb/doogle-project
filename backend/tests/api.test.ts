@@ -210,20 +210,21 @@ test('owner bootstrap, passkey registration options, and TOTP fallback are scope
   const ownerPassword = 'OwnerPassw0rdSecure';
   const ownerHash = await hashPassword(ownerPassword);
   const ownerId = (await admin.query(
-    "INSERT INTO users(email,mobile,password_hash,account_type,status,email_verified_at,mobile_verified_at) VALUES ($1,$2,$3,'job_poster','active',now(),now()) RETURNING id",
+    "INSERT INTO users(email,mobile,password_hash,account_type,status,email_verified_at,mobile_verified_at,adult_confirmed_at) VALUES ($1,$2,$3,'job_poster','active',now(),now(),now()) RETURNING id",
     [ownerEmail, `+2787${rnd}`, ownerHash],
   )).rows[0].id as string;
   await admin.query("INSERT INTO user_profiles(user_id,full_name) VALUES ($1,'Themba Lebese')", [ownerId]);
   await admin.query("INSERT INTO user_roles(user_id,role) VALUES ($1,'super_admin')", [ownerId]);
 
-  const passwordLogin = await anon.call('POST', '/auth/login', { email: ownerEmail, password: ownerPassword });
+  const ownerLogin = client();
+  const passwordLogin = await ownerLogin.call('POST', '/auth/login', { email: ownerEmail, password: ownerPassword });
   assert.equal(passwordLogin.status, 202);
   assert.equal(passwordLogin.body.enrollmentRequired, true);
   const challenge = passwordLogin.body.challenge as string;
-  const setup = await anon.call('POST', '/auth/totp/enroll', { challenge });
+  const setup = await ownerLogin.call('POST', '/auth/totp/enroll', { challenge });
   assert.equal(setup.status, 200);
   assert.ok(setup.body.secret);
-  const enrolled = await anon.call('POST', '/auth/totp/enroll/confirm', { challenge, code: totpCode(setup.body.secret) });
+  const enrolled = await ownerLogin.call('POST', '/auth/totp/enroll/confirm', { challenge, code: totpCode(setup.body.secret) });
   assert.equal(enrolled.status, 200);
 
   const owner = client();
@@ -233,11 +234,12 @@ test('owner bootstrap, passkey registration options, and TOTP fallback are scope
   assert.ok(registration.body.challenge);
   assert.deepEqual(registration.body.excludeCredentials, []);
 
-  const nextLogin = await anon.call('POST', '/auth/login', { email: ownerEmail, password: ownerPassword });
+  const ownerNext = client();
+  const nextLogin = await ownerNext.call('POST', '/auth/login', { email: ownerEmail, password: ownerPassword });
   assert.equal(nextLogin.status, 202);
   assert.equal(nextLogin.body.enrollmentRequired, false);
   assert.equal(nextLogin.body.passkeyAvailable, false);
-  const fallback = await anon.call('POST', '/auth/totp/verify', {
+  const fallback = await ownerNext.call('POST', '/auth/totp/verify', {
     challenge: nextLogin.body.challenge,
     code: totpCode(setup.body.secret, Date.now() + 30_000),
   });
