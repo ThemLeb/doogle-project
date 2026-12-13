@@ -4,21 +4,37 @@ import Link from 'next/link';
 import { api, errorText } from '../../lib/api';
 import { Field, Msg } from '../../components/Ui';
 import Turnstile from '../../components/Turnstile';
+import { getPasskey, type WebAuthnRequestOptions } from '../../lib/webauthn';
 export default function Login() {
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [captchaToken, setCaptchaToken] = useState(''); const [captchaReset, setCaptchaReset] = useState(0); const [challenge, setChallenge] = useState(''); const [authenticatorCode, setAuthenticatorCode] = useState(''); const [enrollmentRequired, setEnrollmentRequired] = useState(false); const [setupSecret, setSetupSecret] = useState('');
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [captchaToken, setCaptchaToken] = useState(''); const [captchaReset, setCaptchaReset] = useState(0); const [challenge, setChallenge] = useState(''); const [authenticatorCode, setAuthenticatorCode] = useState(''); const [enrollmentRequired, setEnrollmentRequired] = useState(false); const [setupSecret, setSetupSecret] = useState(''); const [passkeyAvailable, setPasskeyAvailable] = useState(false); const [passkeyOptions, setPasskeyOptions] = useState<WebAuthnRequestOptions | null>(null);
   const setCaptcha = useCallback((token: string) => setCaptchaToken(token), []);
+  async function usePasskey() {
+    if (!challenge || !passkeyOptions) return;
+    setErr(''); setBusy(true);
+    try {
+      const credential = await getPasskey(passkeyOptions);
+      await api('/auth/webauthn/verify', { json: { loginChallenge: challenge, webauthnChallenge: passkeyOptions.challenge, credential } });
+      window.location.href = '/dashboard';
+    } catch (x) { setErr(errorText(x)); setBusy(false); }
+  }
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
       if (challenge) { await api(enrollmentRequired ? '/auth/totp/enroll/confirm' : '/auth/totp/verify', { json: { challenge, code: authenticatorCode } }); window.location.href = '/dashboard'; return; }
-      const result = await api<{ mfaRequired?: boolean; enrollmentRequired?: boolean; challenge?: string }>('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } });
+      const result = await api<{ mfaRequired?: boolean; enrollmentRequired?: boolean; passkeyAvailable?: boolean; challenge?: string }>('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } });
       if (result.mfaRequired && result.challenge) {
         setEnrollmentRequired(result.enrollmentRequired === true);
+        setPasskeyAvailable(result.passkeyAvailable === true);
         if (result.enrollmentRequired) {
           const setup = await api<{ secret: string }>('/auth/totp/enroll', { json: { challenge: result.challenge } });
           setSetupSecret(setup.secret);
         }
-        setChallenge(result.challenge); setPassword('');
+        let options: WebAuthnRequestOptions | null = null;
+        if (result.passkeyAvailable) {
+          try { options = await api<WebAuthnRequestOptions>('/auth/webauthn/options', { method: 'POST', json: { challenge: result.challenge } }); }
+          catch { setErr('Passkey sign-in could not start. You can use your authenticator code below.'); }
+        }
+        setPasskeyOptions(options); setChallenge(result.challenge); setPassword('');
         setBusy(false); return;
       }
       window.location.href = '/dashboard';
@@ -37,7 +53,8 @@ export default function Login() {
       </>}
     {err && <Msg kind="error">{err}</Msg>}
     <button className="btn bp" disabled={busy || (Boolean(challenge) && (authenticatorCode.length !== 6 || (enrollmentRequired && !setupSecret)))} style={{ minHeight: 52 }}>{busy ? 'Checking…' : enrollmentRequired ? 'Confirm authenticator and continue' : challenge ? 'Verify and continue' : 'Log in'}</button>
-    {challenge && <button className="btn bs" type="button" onClick={() => { setChallenge(''); setAuthenticatorCode(''); setEnrollmentRequired(false); setSetupSecret(''); setErr(''); }}>Cancel authenticator check</button>}
+    {challenge && passkeyAvailable && passkeyOptions && <button className="btn bs" type="button" disabled={busy} onClick={() => void usePasskey()}>{busy ? 'Waiting for your passkey…' : 'Use a passkey'}</button>}
+    {challenge && <button className="btn bs" type="button" onClick={() => { setChallenge(''); setAuthenticatorCode(''); setEnrollmentRequired(false); setSetupSecret(''); setPasskeyAvailable(false); setPasskeyOptions(null); setErr(''); }}>Cancel security check</button>}
     <div className="mut" style={{ textAlign: 'center' }}>New to Doogle? <Link href="/register" style={{ color: '#2339D6', fontWeight: 600 }}>Join free</Link></div>
   </form></main>);
 }
