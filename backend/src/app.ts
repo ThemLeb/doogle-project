@@ -11,6 +11,7 @@ import type { Config } from './config.js';
 import { tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
 import { fakeVerify, hashPassword, newOtp, newToken, otpHash, passwordOk, safeEqual, sha256, verifyPassword } from './security.js';
+import { registerIdentityRoutes } from './identity.js';
 
 export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
 type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[] };
@@ -620,6 +621,7 @@ export function createApp(d: Deps) {
     }));
     res.json(out);
   }));
+  registerIdentityRoutes(app, { pool, auth, ctxOf, staff, auditStaff, h, uuid, HttpError, uploadsEnabled: process.env.IDENTITY_UPLOADS_ENABLED === 'true' });
   app.get('/health', (_req, res) => void res.json({ ok: true }));
   app.get('/ready', h(async (_req, res) => {
     await pool.query('SELECT 1');

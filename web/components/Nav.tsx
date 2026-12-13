@@ -12,7 +12,7 @@ export default function Nav() {
   return (
     <header className="top">
       <Brand />
-      <nav><Link href="/jobs">Find opportunities</Link><Link href="/post">Post a job</Link>{me && <Link href="/messages">Messages</Link>}<Link href="/#how">How it works</Link>{me?.roles?.length ? <Link href="/admin">Staff</Link> : null}</nav>
+      <nav><Link href="/jobs">Find opportunities</Link><Link href="/post">Post a job</Link>{me && <Link href="/profile">Profile</Link>}{me && <Link href="/messages">Messages</Link>}<Link href="/#how">How it works</Link>{me?.roles?.length ? <Link href="/admin">Staff</Link> : null}</nav>
       <div className="top-actions">
         {me && <NotificationCenter enabled={Boolean(me)} />}
         {me ? (<><Link className="btn bs messages-quick" href="/messages">Messages</Link><Link className="btn bs" href="/dashboard">Dashboard</Link><button className="btn bp" onClick={async () => { await api('/auth/logout', { method: 'POST', json: {} }); router.push('/'); router.refresh(); location.reload(); }}>Log out</button></>)
