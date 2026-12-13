@@ -387,6 +387,85 @@ export function createApp(d: Deps) {
   }));
   app.use('/auth', auth_);
 
+  app.get('/me/mfa/passkeys', h(async (req, res) => {
+    const u = auth(req);
+    if (!u.roles.includes('super_admin')) throw new HttpError(403, 'Not allowed');
+    const keys = await tx(pool, { system: true }, (c) => c.query("SELECT id,name,created_at AS \"createdAt\",last_used_at AS \"lastUsedAt\" FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL ORDER BY created_at", [u.id]));
+    res.setHeader('Cache-Control', 'no-store').json(keys.rows);
+  }));
+  app.post('/me/mfa/passkeys/register/options', h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const owner = await c.query("SELECT u.email,p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL", [u.id]);
+      if (!owner.rows[0]) return null;
+      const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [u.id]);
+      const options = await generateRegistrationOptions({
+        rpName: 'Doogle', rpID: webauthnRpId,
+        userID: Buffer.from(u.id.replace(/-/g, ''), 'hex'),
+        userName: owner.rows[0].email,
+        userDisplayName: owner.rows[0].full_name,
+        attestationType: 'none',
+        supportedAlgorithmIDs: [-7, -257],
+        authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        excludeCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransportFuture[] })),
+      });
+      await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'registration',now()+interval '5 minutes')", [u.id, options.challenge]);
+      return options;
+    });
+    if (!result) throw new HttpError(404, 'Owner account not found');
+    res.setHeader('Cache-Control', 'no-store').json(result);
+  }));
+  app.post('/me/mfa/passkeys/register/verify', h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const b = z.object({
+      challenge: z.string().min(20).max(200),
+      name: z.string().trim().min(1).max(80),
+      credential: z.unknown(),
+    }).parse(req.body);
+    const challenge = await tx(pool, { system: true }, async (c) => {
+      const row = await c.query("SELECT id FROM owner_webauthn_challenges WHERE user_id=$1 AND challenge=$2 AND purpose='registration' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [u.id, b.challenge]);
+      return row.rows[0]?.id as string | undefined;
+    });
+    if (!challenge) throw new HttpError(400, 'Passkey registration challenge is invalid or expired');
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response: b.credential as RegistrationResponseJSON,
+        expectedChallenge: b.challenge,
+        expectedOrigin: config.ALLOWED_ORIGIN,
+        expectedRPID: webauthnRpId,
+        requireUserVerification: true,
+      });
+    } catch {
+      throw new HttpError(400, 'Passkey registration verification failed');
+    }
+    if (!verification.verified || !verification.registrationInfo) throw new HttpError(400, 'Passkey registration verification failed');
+    const info = verification.registrationInfo;
+    const credential = info.credential;
+    await tx(pool, { system: true }, async (c) => {
+      const consumed = await c.query("UPDATE owner_webauthn_challenges SET consumed_at=now() WHERE id=$1 AND user_id=$2 AND purpose='registration' AND consumed_at IS NULL AND expires_at>now() RETURNING id", [challenge, u.id]);
+      if (!consumed.rowCount) throw new HttpError(400, 'Passkey registration challenge has already been used');
+      await c.query("INSERT INTO owner_passkeys(user_id,credential_id,public_key,counter,transports,device_type,backed_up,name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [
+        u.id, credential.id, Buffer.from(credential.publicKey), credential.counter,
+        credential.transports ?? [], info.credentialDeviceType, info.credentialBackedUp, b.name,
+      ]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_passkey_registered','owner_passkey',$2,$3,$4,jsonb_build_object('name',$5))", [u.id, credential.id, req.ip ?? null, req.get('user-agent') ?? null, b.name]);
+    });
+    res.json({ ok: true });
+  }));
+  app.delete('/me/mfa/passkeys/:id', h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const id = z.string().uuid().parse(req.params.id);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const revoked = await c.query("UPDATE owner_passkeys SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING credential_id,name", [id, u.id]);
+      if (!revoked.rowCount) return false;
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_passkey_revoked','owner_passkey',$2,$3,$4,jsonb_build_object('name',$5))", [u.id, id, req.ip ?? null, req.get('user-agent') ?? null, revoked.rows[0].name]);
+      return true;
+    });
+    if (!result) throw new HttpError(404, 'Passkey not found');
+    res.json({ ok: true });
+  }));
+
   // ================= ME =================
   app.get('/me/mfa/totp', h(async (req, res) => {
     const u = auth(req);
