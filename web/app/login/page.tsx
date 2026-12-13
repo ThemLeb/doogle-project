@@ -13,11 +13,12 @@ export default function Login() {
       if (challenge) { await api(enrollmentRequired ? '/auth/totp/enroll/confirm' : '/auth/totp/verify', { json: { challenge, code: authenticatorCode } }); window.location.href = '/dashboard'; return; }
       const result = await api<{ mfaRequired?: boolean; enrollmentRequired?: boolean; challenge?: string }>('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } });
       if (result.mfaRequired && result.challenge) {
-        setChallenge(result.challenge); setPassword(''); setEnrollmentRequired(result.enrollmentRequired === true);
+        setEnrollmentRequired(result.enrollmentRequired === true);
         if (result.enrollmentRequired) {
           const setup = await api<{ secret: string }>('/auth/totp/enroll', { json: { challenge: result.challenge } });
           setSetupSecret(setup.secret);
         }
+        setChallenge(result.challenge); setPassword('');
         setBusy(false); return;
       }
       window.location.href = '/dashboard';
