@@ -15,7 +15,7 @@ export default function AdminPage() {
   const canReports = superAdmin || ['content_moderator','support_agent','security_admin'].some((r) => roles.includes(r));
   const canSupport = superAdmin || roles.includes('support_agent');
   const canAnalytics = superAdmin || ['commercial_manager','security_admin'].some((r) => roles.includes(r));
-  const canAudit = superAdmin || roles.includes('security_admin');
+  const canAudit = superAdmin;
   const [queue, setQueue] = useState<Row[]>([]); const [reports, setReports] = useState<Row[]>([]); const [tickets, setTickets] = useState<Row[]>([]);
   const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
   const [analytics, setAnalytics] = useState<Row | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [message, setMessage] = useState('');
