@@ -4,6 +4,7 @@ const schema = z.object({
   PORT: z.coerce.number().default(3000),
   DATABASE_URL: z.string().min(1),
   OTP_SECRET: z.string().min(32, 'OTP_SECRET must be at least 32 characters'),
+  MFA_ENCRYPTION_KEY: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   ALLOWED_ORIGIN: z.string().default('http://localhost:3000'),
   WEB_DIR: z.string().optional(),
   TERMS_VERSION: z.string().default('draft-1'),
