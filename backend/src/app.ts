@@ -242,7 +242,7 @@ export function createApp(d: Deps) {
       if (!owner.rows[0]) { await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]); return null; }
       const saved = await c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,pending_attempts=0,last_used_step=NULL,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [challenge.user_id, encrypted]);
       if (!saved.rowCount) return null;
-      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_mfa_enrollment_started','user',$1,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1::uuid,'super_admin','owner_mfa_enrollment_started','user',$1::text,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
       return { userId: challenge.user_id as string, email: owner.rows[0].email as string };
     });
     if (!result) throw new HttpError(400, 'Enrollment challenge is invalid or expired');
@@ -275,7 +275,7 @@ export function createApp(d: Deps) {
       await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [challenge.user_id]);
       await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
       await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [challenge.user_id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
-      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_mfa_enrollment_completed','user',$1,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1::uuid,'super_admin','owner_mfa_enrollment_completed','user',$1::text,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
       return true;
     });
     if (!ok) throw new HttpError(401, 'Invalid or expired enrollment challenge');
@@ -349,7 +349,7 @@ export function createApp(d: Deps) {
       await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [setup.userId]);
       await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
       await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [setup.userId, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
-      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_passkey_login','user',$1,$2,$3,'{\"method\":\"webauthn\"}'::jsonb)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1::uuid,'super_admin','owner_passkey_login','user',$1::text,$2,$3,'{\"method\":\"webauthn\"}'::jsonb)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
     });
     res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
