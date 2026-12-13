@@ -5,20 +5,28 @@ import { api, errorText } from '../../lib/api';
 import { Field, Msg } from '../../components/Ui';
 import Turnstile from '../../components/Turnstile';
 export default function Login() {
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [captchaToken, setCaptchaToken] = useState(''); const [captchaReset, setCaptchaReset] = useState(0);
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [captchaToken, setCaptchaToken] = useState(''); const [captchaReset, setCaptchaReset] = useState(0); const [challenge, setChallenge] = useState(''); const [authenticatorCode, setAuthenticatorCode] = useState('');
   const setCaptcha = useCallback((token: string) => setCaptchaToken(token), []);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
-    try { await api('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } }); window.location.href = '/dashboard'; } catch (x) { setErr(errorText(x)); setCaptchaReset((n) => n + 1); setBusy(false); }
+    try {
+      if (challenge) { await api('/auth/totp/verify', { json: { challenge, code: authenticatorCode } }); window.location.href = '/dashboard'; return; }
+      const result = await api<{ mfaRequired?: boolean; challenge?: string }>('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } });
+      if (result.mfaRequired && result.challenge) { setChallenge(result.challenge); setPassword(''); setBusy(false); return; }
+      window.location.href = '/dashboard';
+    } catch (x) { setErr(errorText(x)); if (!challenge) setCaptchaReset((n) => n + 1); setBusy(false); }
   }
   return (<main className="wrap"><form onSubmit={submit} className="card" style={{ maxWidth: 440, margin: '0 auto', padding: 36, display: 'grid', gap: 14 }}>
     <h1 style={{ fontSize: 28 }}>Log in</h1>
-    <Field label="Email address" id="e" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-    <Field label="Password" id="p" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-    <Turnstile onToken={setCaptcha} resetKey={captchaReset} />
-    <div style={{ textAlign: 'right' }}><Link href="/forgot-password" className="mut">Forgot your password?</Link></div>
+    <Field label="Email address" id="e" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required readOnly={Boolean(challenge)} />
+    {!challenge ? <>
+      <Field label="Password" id="p" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+      <Turnstile onToken={setCaptcha} resetKey={captchaReset} />
+      <div style={{ textAlign: 'right' }}><Link href="/forgot-password" className="mut">Forgot your password?</Link></div>
+    </> : <div className="field"><label htmlFor="authenticator-code">Authenticator code</label><input id="authenticator-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={authenticatorCode} onChange={(e) => setAuthenticatorCode(e.target.value.replace(/\\D/g, '').slice(0, 6))} required /><small className="mut">Enter the current six-digit code from your authenticator app.</small></div>}
     {err && <Msg kind="error">{err}</Msg>}
-    <button className="btn bp" disabled={busy} style={{ minHeight: 52 }}>{busy ? 'Logging in…' : 'Log in'}</button>
+    <button className="btn bp" disabled={busy || (Boolean(challenge) && authenticatorCode.length !== 6)} style={{ minHeight: 52 }}>{busy ? 'Checking…' : challenge ? 'Verify and continue' : 'Log in'}</button>
+    {challenge && <button className="btn bs" type="button" onClick={() => { setChallenge(''); setAuthenticatorCode(''); setErr(''); }}>Cancel authenticator check</button>}
     <div className="mut" style={{ textAlign: 'center' }}>New to Doogle? <Link href="/register" style={{ color: '#2339D6', fontWeight: 600 }}>Join free</Link></div>
   </form></main>);
 }
