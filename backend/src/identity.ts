@@ -27,7 +27,7 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
   app.get('/me/details', h(async (req: any, res: any) => {
     const u = auth(req);
     const r: any = await tx(pool, ctxOf(u), (c: any) => c.query(
-      `SELECT p.full_name AS "fullName", p.preferred_name AS "preferredName", p.languages, p.bio, u.email, right(u.mobile, 3) AS "mobileEnd"
+      `SELECT p.full_name AS "fullName", p.preferred_name AS "preferredName", p.languages, p.bio, p.portfolio_url AS "portfolioUrl", p.portfolio_public AS "portfolioPublic", u.email, right(u.mobile, 3) AS "mobileEnd"
        FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id WHERE u.id=$1`, [u.id]));
     res.json(r.rows[0] ?? {});
   }));
@@ -37,15 +37,19 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
     preferredName: z.string().trim().max(50).optional(),
     languages: z.array(z.string().trim().min(2).max(30)).max(11).optional(),
     bio: z.string().max(1000).optional(),
+    portfolioUrl: z.union([z.string().trim().max(500).url().refine((value) => new URL(value).protocol === 'https:'), z.literal('')]).optional(),
+    portfolioPublic: z.boolean().optional(),
   });
   app.put('/me/details', h(async (req: any, res: any) => {
     const u = auth(req); const b = detailsSchema.parse(req.body);
     await tx(pool, ctxOf(u), (c: any) => c.query(
       `UPDATE user_profiles SET full_name = COALESCE($2, full_name),
          preferred_name = CASE WHEN $3::text IS NULL THEN preferred_name ELSE NULLIF($3::text, '') END,
-         languages = COALESCE($4::text[], languages), bio = COALESCE($5, bio), updated_at = now()
+         languages = COALESCE($4::text[], languages), bio = COALESCE($5, bio),
+         portfolio_url = CASE WHEN $6::text IS NULL THEN portfolio_url ELSE NULLIF($6::text, '') END,
+         portfolio_public = COALESCE($7, portfolio_public), updated_at = now()
        WHERE user_id=$1`,
-      [u.id, b.fullName ?? null, b.preferredName ?? null, b.languages ?? null, b.bio ?? null]));
+      [u.id, b.fullName ?? null, b.preferredName ?? null, b.languages ?? null, b.bio ?? null, b.portfolioUrl ?? null, b.portfolioPublic ?? null]));
     res.json({ ok: true });
   }));
 

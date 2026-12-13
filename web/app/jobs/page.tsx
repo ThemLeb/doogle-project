@@ -8,7 +8,12 @@ type Job = { id: string; title: string; categoryName: string; paymentStructure: 
 export default function Jobs() {
   const [q, setQ] = useState(''); const [jobs, setJobs] = useState<Job[] | null>(null); const [err, setErr] = useState('');
   const load = (term = q) => api<{ results: Job[] }>(`/jobs${term ? `?q=${encodeURIComponent(term)}` : ''}`).then((r) => setJobs(r.results)).catch((x) => setErr(errorText(x)));
-  useEffect(() => { load(''); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    const initialQuery = new URLSearchParams(window.location.search).get('q')?.slice(0, 80) ?? '';
+    setQ(initialQuery);
+    load(initialQuery);
+    /* eslint-disable-next-line */
+  }, []);
   return (<main className="wrap">
     <h1 style={{ fontSize: 40, marginBottom: 6 }}>Find opportunities near you</h1><div className="mut" style={{ marginBottom: 24 }}>Free to browse. Log in to see your match scores and apply.</div>
     <form className="card" style={{ padding: 18, display: 'flex', gap: 12, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); load(); }}>

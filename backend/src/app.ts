@@ -252,7 +252,8 @@ export function createApp(d: Deps) {
   }));
   app.get('/me/applications', h(async (req, res) => {
     const u = asType(req, 'job_seeker');
-    const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT a.id, a.job_id AS "jobId", a.status, a.match_score AS "matchScore", a.created_at AS "createdAt", j.title
+    const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT a.id, a.job_id AS "jobId", a.status, a.match_score AS "matchScore", a.created_at AS "createdAt", j.title, j.poster_id AS "posterId",
+        EXISTS(SELECT 1 FROM reviews rv WHERE rv.job_id=a.job_id AND rv.reviewer_id=$1 AND rv.reviewee_id=j.poster_id) AS "hasReviewed"
       FROM job_applications a LEFT JOIN job_listings j ON j.id = a.job_id WHERE a.seeker_id=$1 ORDER BY a.created_at DESC`, [u.id]));
     res.json(r.rows);
   }));
@@ -301,7 +302,8 @@ export function createApp(d: Deps) {
   }));
   app.get('/my/jobs/:id/applications', h(async (req, res) => {
     const u = asType(req, 'job_poster'); const id = z.string().uuid().parse(req.params.id);
-    res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT a.id, a.status, a.intro, a.match_score AS "matchScore", p.display_name AS "displayName", p.skills, p.basic_verified AS "basicVerified", p.identity_verified AS "identityVerified", p.skills_verified AS "skillsVerified", p.review_count AS "reviewCount"
+    res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT a.id, a.seeker_id AS "userId", a.status, a.intro, a.match_score AS "matchScore", p.display_name AS "displayName", p.skills, p.basic_verified AS "basicVerified", p.identity_verified AS "identityVerified", p.skills_verified AS "skillsVerified", p.review_count AS "reviewCount", p.portfolio_url AS "portfolioUrl", p.communication, p.reliability, p.professionalism, p.quality_of_work AS "qualityOfWork", p.punctuality,
+        EXISTS(SELECT 1 FROM reviews rv WHERE rv.job_id=a.job_id AND rv.reviewer_id=$2 AND rv.reviewee_id=a.seeker_id) AS "hasReviewed"
       FROM job_applications a JOIN job_listings j ON j.id = a.job_id AND j.poster_id = $2 JOIN v_public_profiles p ON p.user_id = a.seeker_id WHERE a.job_id=$1 ORDER BY a.match_score DESC NULLS LAST`, [id, u.id]))).rows);
   }));
   app.patch('/applications/:id', h(async (req, res) => {

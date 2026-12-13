@@ -6,6 +6,7 @@ import { useMe } from '../../lib/useMe';
 import { Msg } from '../../components/Ui';
 
 type Row = Record<string, any>;
+type AuditRow = { id: string; actorId: string; actorRole: string; action: string; entityType: string; entityId: string | null; createdAt: string };
 export default function AdminPage() {
   const { me, loading: meLoading } = useMe();
   const roles = me?.roles ?? [];
@@ -14,7 +15,9 @@ export default function AdminPage() {
   const canReports = superAdmin || ['content_moderator','support_agent','security_admin'].some((r) => roles.includes(r));
   const canSupport = superAdmin || roles.includes('support_agent');
   const canAnalytics = superAdmin || ['commercial_manager','security_admin'].some((r) => roles.includes(r));
+  const canAudit = superAdmin || roles.includes('security_admin');
   const [queue, setQueue] = useState<Row[]>([]); const [reports, setReports] = useState<Row[]>([]); const [tickets, setTickets] = useState<Row[]>([]);
+  const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
   const [analytics, setAnalytics] = useState<Row | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
     if (!me) return;
@@ -24,11 +27,12 @@ export default function AdminPage() {
     if (canReports) jobs.push(api<{results:Row[]}>('/admin/reports?status=open').then((r) => setReports(r.results)));
     if (canSupport) jobs.push(api<{results:Row[]}>('/admin/support-tickets?status=open').then((r) => setTickets(r.results)));
     if (canAnalytics) jobs.push(api<Row>('/admin/analytics').then(setAnalytics));
+    if (canAudit) jobs.push(api<{results: AuditRow[]}>('/admin/audit-log?limit=100&page=1').then((r) => setAuditRows(r.results)));
     const results = await Promise.allSettled(jobs);
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) setError(errorText(failed.reason));
     setBusy(false);
-  }, [me, canReview, canReports, canSupport, canAnalytics]);
+  }, [me, canReview, canReports, canSupport, canAnalytics, canAudit]);
   useEffect(() => { void refresh(); }, [refresh]);
   async function moderate(id: string, action: 'approve'|'reject'|'suspend') {
     setMessage(''); setError('');
@@ -50,5 +54,6 @@ export default function AdminPage() {
     {canReview && <section className="card" style={{ padding: 24 }}><h2>Listings awaiting review</h2>{queue.length ? <div style={{ display: 'grid', gap: 12 }}>{queue.map((r) => <article key={r.id} className="safebox"><b>{r.title}</b><p className="mut">Risk score {r.riskScore} · {(r.riskFlags ?? []).join(', ') || 'Flagged for review'}</p><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn bp" onClick={() => void moderate(r.id,'approve')}>Approve</button><button className="btn bs" onClick={() => void moderate(r.id,'reject')}>Reject</button><button className="btn bs" onClick={() => void moderate(r.id,'suspend')}>Suspend</button></div></article>)}</div> : <p className="mut">No listings are waiting in your queue.</p>}</section>}
     {canReports && <section className="card" style={{ padding: 24 }}><h2>Open reports</h2>{reports.length ? <div style={{ display: 'grid', gap: 12 }}>{reports.map((r) => <article key={r.id} className="warnbox"><b>{r.targetType} report · {r.urgency}</b><p>{r.reason}</p>{r.details && <p>{r.details}</p>}<small className="mut">Target: {r.targetId}</small><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}><button className="btn bs" onClick={() => void changeCase('reports',r.id,'in_review')}>Mark in review</button><button className="btn bp" onClick={() => void changeCase('reports',r.id,'resolved')}>Resolve</button><button className="btn bs" onClick={() => void changeCase('reports',r.id,'dismissed')}>Dismiss</button></div></article>)}</div> : <p className="mut">No open reports.</p>}<p className="mut">Message reports include a message ID only; this dashboard does not expose private message contents.</p></section>}
     {canSupport && <section className="card" style={{ padding: 24 }}><h2>Open support tickets</h2>{tickets.length ? <div style={{ display: 'grid', gap: 12 }}>{tickets.map((r) => <article key={r.id} className="safebox"><b>{r.subject}</b><p style={{ whiteSpace: 'pre-wrap' }}>{r.body}</p><small className="mut">Contact: {r.contactEmail ?? 'Signed-in user'} · {r.createdAt ? new Date(r.createdAt).toLocaleString() : ''}</small><div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}><button className="btn bs" onClick={() => void changeCase('support',r.id,'in_review')}>Mark in review</button><button className="btn bp" onClick={() => void changeCase('support',r.id,'resolved')}>Resolve</button><button className="btn bs" onClick={() => void changeCase('support',r.id,'dismissed')}>Dismiss</button></div></article>)}</div> : <p className="mut">No open support tickets.</p>}<p className="mut">Replies are still handled outside Doogle; this tool updates ticket status only.</p></section>}
+    {canAudit && <section id="audit" className="card" style={{ padding: 24, overflowX: 'auto' }}><p className="eyebrow">RESTRICTED</p><h2>Audit log</h2><p className="mut">Latest 100 privileged activity records. Actor and affected record IDs are shown for traceability.</p>{auditRows.length ? <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}><thead><tr>{['When', 'Action', 'Staff role', 'Record', 'Actor'].map((label) => <th key={label} style={{ textAlign: 'left', padding: 10, borderBottom: '1px solid #E4E8F3' }}>{label}</th>)}</tr></thead><tbody>{auditRows.map((row) => <tr key={row.id}><td style={{ padding: 10, borderBottom: '1px solid #E4E8F3', whiteSpace: 'nowrap' }}>{new Date(row.createdAt).toLocaleString()}</td><td style={{ padding: 10, borderBottom: '1px solid #E4E8F3' }}><b>{row.action}</b></td><td style={{ padding: 10, borderBottom: '1px solid #E4E8F3' }}>{row.actorRole}</td><td style={{ padding: 10, borderBottom: '1px solid #E4E8F3' }}>{row.entityType}{row.entityId ? ` · ${row.entityId}` : ''}</td><td style={{ padding: 10, borderBottom: '1px solid #E4E8F3', fontFamily: 'monospace' }}>{row.actorId}</td></tr>)}</tbody></table> : <p className="mut">No audit events found.</p>}</section>}
   </main>;
 }
