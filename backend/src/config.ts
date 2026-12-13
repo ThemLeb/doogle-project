@@ -16,6 +16,7 @@ const schema = z.object({
   SMSPORTAL_TEST_MODE: z.enum(['true', 'false']).default('false'),
   AUTH_RATE_MAX: z.coerce.number().default(20),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  COOKIE_SECURE: z.enum(['true', 'false']).default('false'),
 });
 export type Config = z.infer<typeof schema>;
 export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
@@ -23,3 +24,4 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
   if (c.NODE_ENV === 'production' && !c.TURNSTILE_SECRET) throw new Error('TURNSTILE_SECRET is required in production');
   return c;
 };
+
