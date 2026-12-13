@@ -393,15 +393,17 @@ export function createApp(d: Deps) {
     const keys = await tx(pool, { system: true }, (c) => c.query("SELECT id,name,created_at AS \"createdAt\",last_used_at AS \"lastUsedAt\" FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL ORDER BY created_at", [u.id]));
     res.setHeader('Cache-Control', 'no-store').json(keys.rows);
   }));
-  app.post('/me/mfa/passkeys/register/options', h(async (req, res) => {
+  app.post('/me/mfa/passkeys/register/options', mfaLimiter, h(async (req, res) => {
     const u = staff(req, ['super_admin']);
     const result = await tx(pool, { system: true }, async (c) => {
       const owner = await c.query("SELECT u.email,p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL", [u.id]);
       if (!owner.rows[0]) return null;
       const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [u.id]);
+      await c.query("INSERT INTO owner_webauthn_user_ids(user_id) VALUES ($1) ON CONFLICT(user_id) DO NOTHING", [u.id]);
+      const privateId = await c.query("SELECT webauthn_user_id FROM owner_webauthn_user_ids WHERE user_id=$1", [u.id]);
       const options = await generateRegistrationOptions({
         rpName: 'Doogle', rpID: webauthnRpId,
-        userID: Buffer.from(u.id.replace(/-/g, ''), 'hex'),
+        userID: Buffer.from(String(privateId.rows[0].webauthn_user_id).replace(/-/g, ''), 'hex'),
         userName: owner.rows[0].email,
         userDisplayName: owner.rows[0].full_name,
         attestationType: 'none',
@@ -415,7 +417,7 @@ export function createApp(d: Deps) {
     if (!result) throw new HttpError(404, 'Owner account not found');
     res.setHeader('Cache-Control', 'no-store').json(result);
   }));
-  app.post('/me/mfa/passkeys/register/verify', h(async (req, res) => {
+  app.post('/me/mfa/passkeys/register/verify', mfaLimiter, h(async (req, res) => {
     const u = staff(req, ['super_admin']);
     const b = z.object({
       challenge: z.string().min(20).max(200),
