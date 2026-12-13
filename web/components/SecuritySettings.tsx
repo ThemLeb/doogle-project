@@ -17,6 +17,7 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
   const [busy, setBusy] = useState(false);
   const [passkeys, setPasskeys] = useState<Passkey[]>([]);
   const [passkeyName, setPasskeyName] = useState('Doogle passkey');
+  const [registrationOptions, setRegistrationOptions] = useState<WebAuthnCreationOptions | null>(null);
   async function refresh() { setStatus(await api<Status>('/me/mfa/totp')); }
   async function refreshPasskeys() { if (isSuperAdmin) setPasskeys(await api<Passkey[]>('/me/mfa/passkeys')); }
   useEffect(() => { refresh().catch((e) => setError(errorText(e))); if (isSuperAdmin) refreshPasskeys().catch((e) => setError(errorText(e))); }, [isSuperAdmin]);
@@ -35,12 +36,20 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
       await refresh();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  async function registerPasskey() {
+  async function preparePasskey() {
     setError(''); setNotice(''); setBusy(true);
     try {
       const options = await api<WebAuthnCreationOptions>('/me/mfa/passkeys/register/options', { method: 'POST', json: {} });
-      const credential = await createPasskey(options);
-      await api('/me/mfa/passkeys/register/verify', { method: 'POST', json: { challenge: options.challenge, credential, name: passkeyName } });
+      setRegistrationOptions(options); setNotice('Setup is ready. Select Create passkey to open your device prompt.');
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function registerPasskey() {
+    if (!registrationOptions) return;
+    setError(''); setNotice(''); setBusy(true);
+    try {
+      const credential = await createPasskey(registrationOptions);
+      await api('/me/mfa/passkeys/register/verify', { method: 'POST', json: { challenge: registrationOptions.challenge, credential, name: passkeyName } });
+      setRegistrationOptions(null);
       setNotice('Passkey added. Store access to this credential safely and keep your authenticator fallback available.');
       await refreshPasskeys();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
@@ -70,7 +79,9 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
         <button className="btn bs" type="button" disabled={busy} onClick={() => void revokePasskey(key.id)}>Remove</button>
       </div>)}
       <Field label="Name for this passkey" id="owner-passkey-name" value={passkeyName} onChange={(e) => setPasskeyName(e.target.value.slice(0, 80))} />
-      <button className="btn bp" type="button" disabled={busy || !status.enabled || !passkeyName.trim()} onClick={() => void registerPasskey()}>{busy ? 'Working…' : 'Add a passkey'}</button>
+      {!registrationOptions
+        ? <button className="btn bp" type="button" disabled={busy || !status.enabled || !passkeyName.trim()} onClick={() => void preparePasskey()}>{busy ? 'Preparing…' : 'Prepare passkey'}</button>
+        : <><button className="btn bp" type="button" disabled={busy || !passkeyName.trim()} onClick={() => void registerPasskey()}>{busy ? 'Waiting for your device…' : 'Create passkey'}</button><button className="btn bs" type="button" disabled={busy} onClick={() => setRegistrationOptions(null)}>Cancel setup</button></>}
       {!status.enabled && <small className="mut">Enable your authenticator before adding a passkey.</small>}
     </div>}
     {status.enabled ? <>
