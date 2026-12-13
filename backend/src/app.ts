@@ -49,6 +49,7 @@ export function createApp(d: Deps) {
   });
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: 600, standardHeaders: true, legacyHeaders: false }));
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: config.AUTH_RATE_MAX, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Try again later.' } });
+  const mfaLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many authenticator attempts. Try again later.' } });
 
   // ---- sessions ----
   app.use(async (req: Req, _res, next) => {
@@ -189,7 +190,7 @@ export function createApp(d: Deps) {
     if (suspicious) await trySend(() => notifier.sendEmail(b.email, 'New Doogle sign-in', 'We noticed a sign-in from a new network. If this was not you, reset your password and log out of all devices.'));
     res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
-  auth_.post('/totp/verify', h(async (req, res) => {
+  auth_.post('/totp/verify', mfaLimiter, h(async (req, res) => {
     const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
     if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
     const token = newToken();
@@ -275,7 +276,7 @@ export function createApp(d: Deps) {
     const uri = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=Doogle&algorithm=SHA1&digits=6&period=30";
     res.setHeader('Cache-Control', 'no-store').json({ secret, otpauthUri: uri, expiresInSeconds: 900 });
   }));
-  app.post('/me/mfa/totp/confirm', h(async (req, res) => {
+  app.post('/me/mfa/totp/confirm', mfaLimiter, h(async (req, res) => {
     const u = auth(req); const b = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
     const encryptionKey = config.MFA_ENCRYPTION_KEY;
     if (!encryptionKey) throw new HttpError(503, 'Authenticator enrollment is not configured');
