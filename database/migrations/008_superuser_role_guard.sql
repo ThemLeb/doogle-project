@@ -10,8 +10,8 @@ BEGIN
 END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS user_roles_single_super_admin
-  ON user_roles ((role::text))
-  WHERE role::text = 'super_admin';
+  ON user_roles (role)
+  WHERE role = 'super_admin'::admin_role;
 
 COMMENT ON INDEX user_roles_single_super_admin IS
   'At most one account may hold the super_admin role. Provision only after verifying the owner identity.';
