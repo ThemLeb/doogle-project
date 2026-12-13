@@ -24,7 +24,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 
 as_postgres "createdb '$db'"
 for f in "$root"/database/migrations/*.sql "$root"/database/seeds/*.sql; do
-  as_postgres "psql -v ON_ERROR_STOP=1 -q -d '$db' -f '$f'"
+  cat "$f" | as_postgres "psql -v ON_ERROR_STOP=1 -q -d '$db' -f -"
 done
 as_postgres "psql -v ON_ERROR_STOP=1 -q -d '$db' -c \"CREATE ROLE $api_role LOGIN PASSWORD '$api_password' IN ROLE doogle_app\""
 as_postgres "psql -v ON_ERROR_STOP=1 -q -d '$db' -c \"CREATE ROLE $admin_role LOGIN BYPASSRLS PASSWORD '$admin_password' IN ROLE doogle_app\""
