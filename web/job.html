@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doogle – Job details</title>
+
+<link rel="stylesheet" href="css/doogle.css">
+</head>
+<body>
+<div class="pg">
+<header class="top">
+  <a class="brand sm" href="find.html"><i>D</i><span>Doogle</span></a>
+  <nav aria-label="Main"><a href="find.html">Find opportunities</a></nav>
+  <div class="acct" id="acct"></div>
+</header>
+<div class="wrap">
+  <a class="link" href="find.html" id="back">← Back to results</a>
+  <div id="state" class="mut" style="margin-top:24px" role="status">Loading…</div>
+
+  <div class="detail" id="detail" hidden>
+    <div class="g">
+      <div class="card flat" style="padding:32px">
+        <div class="tags" id="badges"></div>
+        <h1 id="title" style="font-size:36px;margin:14px 0 6px"></h1>
+        <div class="mut" id="where"></div>
+        <div class="facts" id="facts"></div>
+        <h3 style="font-size:20px;margin-bottom:8px">About the job</h3>
+        <p class="mut pre" id="desc" style="margin:0 0 20px"></p>
+        <div id="skillsbox" hidden>
+          <h3 style="font-size:20px;margin-bottom:8px">Skills and experience</h3>
+          <div class="tags" id="skills"></div>
+        </div>
+      </div>
+      <div class="card flat">
+        <h3 style="font-size:20px;margin-bottom:12px">About the poster</h3>
+        <div class="tags" id="poster"></div>
+      </div>
+    </div>
+    <div style="display:grid;gap:20px;align-content:start">
+      <div class="card flat" id="applycard">
+        <div id="matchbox" hidden style="display:flex;gap:14px;align-items:center;margin-bottom:18px">
+          <div class="rg" id="ring"><span id="ringtxt"></span></div>
+          <div><b>Match for you</b><ul id="reasons" class="mut" style="font-size:14px;margin:4px 0 0;padding-left:18px"></ul></div>
+        </div>
+        <div id="apply-out" hidden></div>
+        <div id="apply-form" hidden>
+          <div class="field"><label for="intro">Introduce yourself</label><textarea id="intro" maxlength="1000"></textarea><div class="help">Up to 1000 characters. Do not put phone numbers or addresses here; use Doogle messages.</div></div>
+          <div id="apply-msg" role="alert" hidden style="margin-top:12px"></div>
+          <button class="btn bp block" id="apply" type="button" style="margin-top:14px">Apply now</button>
+        </div>
+      </div>
+      <div class="warnbox">Never pay to get this job. Report anyone who asks.</div>
+      <div class="safebox">The exact address is shared only with the person chosen.</div>
+    </div>
+  </div>
+</div>
+</div>
+<script src="js/doogle.js"></script>
+<script src="js/job.js"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doogle – Log in</title>
+
+<link rel="stylesheet" href="css/doogle.css">
+</head>
+<body>
+<div class="pg"><div class="split">
+  <div class="hero">
+    <span class="brand lt xl"><i>D</i><span>Doogle</span></span>
+    <h1>Welcome back.</h1>
+    <p>Your matches and messages are waiting.</p>
+    <div class="stag" style="display:grid;gap:10px;margin-top:12px">
+      <div class="pt">Doogle will never ask for your password or codes</div>
+      <div class="pt">New sign-in alerts keep your account safe</div>
+    </div>
+  </div>
+  <div class="formside"><div class="card formcard flat" style="max-width:440px">
+    <h2 style="font-size:28px;margin-bottom:6px">Log in</h2>
+    <div class="mut" style="margin-bottom:20px">Use the email you registered with.</div>
+    <div id="msg" role="alert" hidden></div>
+    <form id="f" novalidate style="display:grid;gap:14px;margin-top:6px">
+      <div class="field"><label for="e">Email address</label><input id="e" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required></div>
+      <button class="btn bp tall block" id="go" type="submit">Log in</button>
+      <div id="verifylink" class="warnbox" hidden>Your account is not active yet. <a class="link" href="register.html#verify">Enter your verification codes</a>.</div>
+      <div class="mut" style="text-align:center">New to Doogle? <a class="link" href="register.html">Join free</a></div>
+    </form>
+  </div></div>
+</div></div>
+<script src="js/doogle.js"></script>
+<script src="js/login.js"></script>
+</body>
+</html>

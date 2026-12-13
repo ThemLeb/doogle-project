@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Doogle – Job Seeker Dashboard</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.pg{font-family:Inter,system-ui,sans-serif;color:#0F1B3D;background:#F4F6FB;line-height:1.5;font-size:15px}
+.pg h1,.pg h2,.pg h3{font-family:'Space Grotesk',Inter,sans-serif;margin:0;letter-spacing:-0.02em}
+.pg a{text-decoration:none;color:inherit}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:12px;font-weight:600;border:0;font-family:inherit;font-size:15px;cursor:pointer;transition:transform .2s,box-shadow .2s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(47,75,255,.25)}
+.bp{background:#2F4BFF;color:#fff}.bs{background:#fff;color:#0F1B3D;border:1.5px solid #D5DAEA}
+.app{display:flex;min-height:900px}
+aside{width:248px;flex:none;background:#0F1B3D;color:#C9D2F0;padding:24px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px}
+aside .logo{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:22px;color:#fff;display:flex;gap:10px;align-items:center;padding:0 10px 20px}
+aside .logo i{width:32px;height:32px;border-radius:10px;background:#2F4BFF;display:flex;align-items:center;justify-content:center;font-style:normal}
+.ni{padding:11px 14px;border-radius:12px;font-weight:500;transition:background .2s}.ni:hover{background:rgba(255,255,255,.08)}
+.on{background:#2F4BFF;color:#fff}
+main{flex:1;padding:32px;box-sizing:border-box;min-width:0}
+.g{display:grid;gap:20px}
+.card{background:#fff;border:1px solid #E4E8F3;border-radius:20px;padding:24px;box-sizing:border-box;animation:up .7s cubic-bezier(.2,.7,.2,1) backwards;transition:transform .25s,box-shadow .25s}
+.card:hover{transform:translateY(-4px);box-shadow:0 16px 36px rgba(47,75,255,.12)}
+.g>.card:nth-child(2){animation-delay:.08s}.g>.card:nth-child(3){animation-delay:.16s}.g>.card:nth-child(4){animation-delay:.24s}
+@keyframes shine{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes up{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+.tag{display:inline-block;padding:3px 12px;border-radius:99px;background:#EEF1FF;color:#2339D6;font-size:13px;font-weight:600}
+.ok{background:#E3F6F2;color:#0B6B5E}.warn{background:#FFF1E2;color:#9A4A06}.bad{background:#FDE8E8;color:#A12222}
+.mut{color:#4A5578}.lab{font-size:13px;font-weight:600;color:#4A5578;text-transform:uppercase;letter-spacing:.06em}
+.bar{height:10px;border-radius:9px;background:#E8ECF8;overflow:hidden}
+.bar b{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,#2F4BFF,#6A5CFF);transform-origin:left;animation:grow 1.4s .3s cubic-bezier(.2,.7,.2,1) backwards}
+@keyframes grow{from{transform:scaleX(0)}}
+.rg{width:64px;height:64px;border-radius:50%;background:conic-gradient(#2F4BFF calc(var(--p)*1%),#E8ECF8 0);display:flex;align-items:center;justify-content:center;flex:none;animation:spin 1.2s backwards}
+.rg span{width:48px;height:48px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+@keyframes spin{from{transform:rotate(-90deg);opacity:0}}
+.row{display:flex;gap:16px;align-items:center;padding:16px 0;border-top:1px solid #E4E8F3}
+.row:first-of-type{border-top:0}
+label{display:block;font-weight:600;font-size:14px;margin:0 0 6px}
+input[type=text],input[type=email],input[type=tel],input[type=password],select{width:100%;min-height:48px;border:1.5px solid #D5DAEA;border-radius:12px;padding:0 14px;font:inherit;box-sizing:border-box;background:#fff}
+input:focus,select:focus{outline:3px solid #BFC9FF;border-color:#2F4BFF}
+
+.brand{display:flex;align-items:center;gap:14px;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:38px;letter-spacing:-0.03em;line-height:1}
+.brand i{width:56px;height:56px;border-radius:17px;background:linear-gradient(135deg,#2F4BFF,#6A5CFF);color:#fff;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:34px;box-shadow:0 8px 24px rgba(47,75,255,.35);animation:wob 5s ease-in-out infinite}
+.brand span{background:linear-gradient(90deg,#0F1B3D,#2F4BFF,#F2994A,#2F4BFF,#0F1B3D);background-size:250%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:txt 7s linear infinite}
+.brand.lt span{background-image:linear-gradient(90deg,#fff,#9FB0FF,#FFD9B8,#9FB0FF,#fff)}
+@keyframes wob{0%,100%{transform:rotate(0)}25%{transform:rotate(-9deg) scale(1.07)}75%{transform:rotate(9deg) scale(1.07)}}
+@keyframes txt{to{background-position:250% 0}}
+@keyframes slide{from{opacity:0;transform:translateX(-24px)}}
+@keyframes pop{from{opacity:0;transform:scale(.6)}}
+@keyframes glow{50%{box-shadow:0 0 0 9px rgba(47,75,255,.16)}}
+@keyframes drop{from{opacity:0;transform:translateY(-100%)}}
+h1{animation:up .9s .1s backwards}
+.card h2,.card>div:nth-of-type(1){animation:up .7s .2s backwards}
+.card [style*="gap:14px"]>*{animation:up .6s backwards}
+.card [style*="gap:14px"]>*:nth-child(1){animation-delay:.3s}.card [style*="gap:14px"]>*:nth-child(2){animation-delay:.4s}.card [style*="gap:14px"]>*:nth-child(3){animation-delay:.5s}.card [style*="gap:14px"]>*:nth-child(4){animation-delay:.6s}.card [style*="gap:14px"]>*:nth-child(5){animation-delay:.7s}.card [style*="gap:14px"]>*:nth-child(6){animation-delay:.8s}.card [style*="gap:14px"]>*:nth-child(7){animation-delay:.9s}
+.card .bp{animation:glow 2.6s 1.5s infinite}
+[style*="rgba(255,255,255,.14)"]{animation:slide .7s backwards}
+[style*="rgba(255,255,255,.14)"]:nth-child(2){animation-delay:.2s}[style*="rgba(255,255,255,.14)"]:nth-child(3){animation-delay:.4s}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:800px){.app{flex-direction:column}aside{width:auto}}
+</style>
+</helmet>
+<div class="pg"><div style="display:flex;min-height:900px;flex-wrap:wrap">
+<div style="flex:1 1 420px;background:linear-gradient(135deg,#2F4BFF,#6A5CFF,#2F9BFF);background-size:300% 300%;animation:shine 12s ease infinite;color:#fff;padding:64px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;gap:20px">
+<span class="brand lt" style="font-size:52px"><i style="width:72px;height:72px;font-size:44px;background:#fff;color:#2F4BFF">D</i><span>Doogle</span></span>
+<h1 style="font-size:48px;line-height:1.05">Opportunities find you.</h1>
+<p style="font-size:18px;max-width:440px;margin:0;opacity:.9">Join free. Get matched to local work or find the right helper for your next task.</p>
+<div style="display:grid;gap:10px;margin-top:12px"><div style="background:rgba(255,255,255,.14);border-radius:14px;padding:14px 18px">Free to join, apply and post</div><div style="background:rgba(255,255,255,.14);border-radius:14px;padding:14px 18px">Verified accounts and secure messaging</div><div style="background:rgba(255,255,255,.14);border-radius:14px;padding:14px 18px">Doogle will never ask you to pay to apply</div></div></div>
+<div style="flex:1 1 420px;display:flex;align-items:center;justify-content:center;padding:48px 24px">
+<div class="card" style="width:100%;max-width:460px;padding:36px"><h2 style="font-size:28px;margin-bottom:6px">Create your free account</h2><div class="mut" style="margin-bottom:20px">It takes about two minutes.</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px"><a class="btn bp" href="#">I want work</a><a class="btn bs" href="#">I need a job done</a></div>
+<div style="display:grid;gap:14px">
+<div><label for="n">Full name</label><input id="n" type="text"></div>
+<div><label for="e">Email address</label><input id="e" type="email"></div>
+<div><label for="m">Mobile number</label><input id="m" type="tel"></div>
+<div><label for="l">Location</label><input id="l" type="text"></div>
+<div><label for="p">Password</label><input id="p" type="password"><div class="bar" style="margin-top:8px"><b style="width:60%"></b></div></div>
+<label style="font-weight:400;display:flex;gap:10px;align-items:flex-start"><input type="checkbox" style="margin-top:4px">I accept the Terms and Conditions and Privacy Policy</label>
+<a class="btn bp" href="#" style="min-height:52px">Create account</a>
+<div class="mut" style="text-align:center">Already a member? <a href="#" style="color:#2339D6;font-weight:600">Log in</a></div></div></div></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Doogle – Opportunities Find You</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.pg{font-family:Inter,system-ui,sans-serif;color:#0F1B3D;background:#F7F8FC;line-height:1.55}
+.pg h1,.pg h2,.pg h3{font-family:'Space Grotesk',Inter,sans-serif;margin:0;letter-spacing:-0.02em}
+.pg a{text-decoration:none;color:inherit}
+.c{max-width:1200px;margin:0 auto;padding:0 24px;box-sizing:border-box}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 24px;border-radius:12px;font-weight:600;font-size:16px}
+.bp{background:#2F4BFF;color:#fff}.bp:hover{background:#2339D6}
+.bs{background:#fff;color:#0F1B3D;border:1.5px solid #D5DAEA}.bs:hover{border-color:#2F4BFF}
+.g{display:grid;gap:20px}
+.card{background:#fff;border:1px solid #E4E8F3;border-radius:20px;padding:28px;box-sizing:border-box}
+.tag{display:inline-block;padding:4px 12px;border-radius:99px;background:#EEF1FF;color:#2339D6;font-size:13px;font-weight:600}
+.ver{background:#E3F6F2;color:#0B6B5E}
+.chip{padding:12px 20px;border-radius:99px;background:#fff;border:1px solid #E4E8F3;font-weight:500;font-size:15px}
+.chip:hover{border-color:#2F4BFF;color:#2339D6}
+.ico{width:48px;height:48px;border-radius:14px;background:#EEF1FF;display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+.sec{padding:96px 0}
+.eyebrow{font-size:14px;font-weight:600;color:#2339D6;letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px}
+.hero{position:relative;overflow:hidden}
+.hero::before,.hero::after{content:'';position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;pointer-events:none;animation:drift 14s ease-in-out infinite alternate}
+.hero::before{width:380px;height:380px;background:#BFC9FF;top:-120px;right:8%}
+.hero::after{width:300px;height:300px;background:#FFD9B8;bottom:-100px;left:4%;animation-delay:-6s}
+.hero .c{position:relative;z-index:1}
+@keyframes drift{from{transform:translate(0,0) scale(1)}to{transform:translate(50px,40px) scale(1.2)}}
+@keyframes up{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+.hero .c>div:first-child>*{animation:up .8s cubic-bezier(.2,.7,.2,1) backwards}
+.hero .c>div:first-child>*:nth-child(2){animation-delay:.12s}
+.hero .c>div:first-child>*:nth-child(3){animation-delay:.24s}
+.hero .c>div:first-child>*:nth-child(4){animation-delay:.36s}
+.hero .c>div:first-child>*:nth-child(5){animation-delay:.48s}
+.hero .card{animation:up .9s .3s cubic-bezier(.2,.7,.2,1) backwards,bob 6s 1.2s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+.fl1{animation:bob 5s ease-in-out infinite}
+.fl2{animation:bob 5s -2.5s ease-in-out infinite}
+.pill{animation:bob 4s -1s ease-in-out infinite}
+.flow{stroke-dashoffset:0;animation:dash 1.6s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-28}}
+.ring{transform-box:fill-box;transform-origin:center;animation:ring 2.4s ease-out infinite}
+@keyframes ring{from{transform:scale(1);opacity:.7}to{transform:scale(1.9);opacity:0}}
+.card{transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.card:hover{transform:translateY(-6px);box-shadow:0 20px 44px rgba(47,75,255,.14);border-color:#B9C3FF}
+.btn{transition:transform .2s ease,box-shadow .2s ease,background .2s ease}
+.btn:hover{transform:translateY(-3px);box-shadow:0 10px 24px rgba(47,75,255,.25)}
+.chip{transition:transform .2s ease,background .2s ease,border-color .2s ease}
+.chip:hover{transform:translateY(-3px) scale(1.04);background:#EEF1FF}
+.ico{transition:transform .3s ease,background .3s ease}
+.sec .g>div:hover .ico{transform:rotate(-8deg) scale(1.12);background:#DDE3FF}
+.cta{background:linear-gradient(120deg,#2F4BFF,#6A5CFF,#2F9BFF,#2F4BFF);background-size:300% 300%;animation:shine 10s ease infinite}
+@keyframes shine{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes reveal{from{opacity:0;transform:translateY(40px)}to{opacity:1;transform:none}}
+@supports (animation-timeline:view()){.sec .card,.sec .g>div,.sec .chip,#safety li,.cta{animation:reveal linear backwards;animation-timeline:view();animation-range:entry 0% entry 40%}.cta{animation:reveal linear backwards,shine 10s ease infinite;animation-timeline:view(),auto;animation-range:entry 0% entry 40%,normal}}
+
+.brand{display:flex;align-items:center;gap:14px;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:38px;letter-spacing:-0.03em;line-height:1}
+.brand i{width:56px;height:56px;border-radius:17px;background:linear-gradient(135deg,#2F4BFF,#6A5CFF);color:#fff;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:34px;box-shadow:0 8px 24px rgba(47,75,255,.35);animation:wob 5s ease-in-out infinite}
+.brand span{background:linear-gradient(90deg,#0F1B3D,#2F4BFF,#F2994A,#2F4BFF,#0F1B3D);background-size:250%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:txt 7s linear infinite}
+.brand.lt span{background-image:linear-gradient(90deg,#fff,#9FB0FF,#FFD9B8,#9FB0FF,#fff)}
+@keyframes wob{0%,100%{transform:rotate(0)}25%{transform:rotate(-9deg) scale(1.07)}75%{transform:rotate(9deg) scale(1.07)}}
+@keyframes txt{to{background-position:250% 0}}
+@keyframes slide{from{opacity:0;transform:translateX(-24px)}}
+@keyframes pop{from{opacity:0;transform:scale(.6)}}
+@keyframes glow{50%{box-shadow:0 0 0 9px rgba(47,75,255,.16)}}
+@keyframes drop{from{opacity:0;transform:translateY(-100%)}}
+header{animation:drop .8s cubic-bezier(.2,.7,.2,1) backwards}
+.nav-links a{position:relative}.nav-links a::after{content:'';position:absolute;left:0;bottom:-6px;height:2px;width:100%;background:#2F4BFF;transform:scaleX(0);transform-origin:left;transition:transform .3s}.nav-links a:hover::after{transform:scaleX(1)}
+.hero h1{background:linear-gradient(90deg,#0F1B3D 0%,#2F4BFF 50%,#0F1B3D 100%);background-size:200%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:up .8s backwards,txt 8s linear infinite!important}
+.hero .bp{animation:up .8s .36s backwards,glow 2.6s 1.4s infinite}
+.sec h2,.eyebrow{animation:up .9s backwards}
+.sec li b{animation:pop .6s backwards}
+.sec li:nth-child(2) b{animation-delay:.15s}.sec li:nth-child(3) b{animation-delay:.3s}
+@supports (animation-timeline:view()){.sec h2,.eyebrow,.sec li b{animation:reveal linear backwards;animation-timeline:view();animation-range:entry 0% entry 45%}}
+@supports (animation-timeline:scroll()){.pg::before{content:'';position:fixed;top:0;left:0;width:100%;height:4px;z-index:99;background:linear-gradient(90deg,#2F4BFF,#F2994A);transform-origin:left;transform:scaleX(0);animation:prog linear;animation-timeline:scroll(root)}@keyframes prog{to{transform:scaleX(1)}}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:700px){.sec{padding:64px 0}.hero h1{font-size:40px!important}.nav-links{display:none!important}}
+</style>
+</helmet>
+<div class="pg">
+
+<header style="background:#fff;border-bottom:1px solid #E4E8F3">
+<div class="c" style="display:flex;align-items:center;justify-content:space-between;height:96px">
+<a href="#" class="brand" style="display:flex"><i>D</i><span>Doogle</span></a>
+<nav class="nav-links" style="display:flex;gap:32px;font-weight:500;font-size:15px">
+<a href="#how">How it works</a><a href="#categories">Find opportunities</a><a href="#post">Post a job</a><a href="#safety">Safety centre</a><a href="#about">About</a></nav>
+<div style="display:flex;gap:10px"><a class="btn bs" href="#" style="min-height:44px">Log in</a><a class="btn bp" href="#" style="min-height:44px">Join free</a></div>
+</div>
+</header>
+
+<section class="hero" style="background:linear-gradient(180deg,#EEF1FF 0%,#F7F8FC 100%)">
+<div class="c g" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:56px;align-items:center;padding-top:80px;padding-bottom:88px">
+<div>
+<span class="tag">100% free for job seekers and job posters</span>
+<h1 style="font-size:60px;line-height:1.05;margin:20px 0">Got a skill? There’s a job waiting for you.</h1>
+<p style="font-size:19px;color:#4A5578;max-width:520px;margin:0 0 32px">Doogle connects people looking for work with people who need a helping hand. Discover local opportunities, showcase your skills and get notified when jobs match your preferences.</p>
+<div style="display:flex;gap:12px;flex-wrap:wrap"><a class="btn bp" href="#categories">Find opportunities</a><a class="btn bs" href="#post">Post an odd job</a></div>
+<a href="#how" style="display:inline-block;margin-top:24px;font-weight:600;color:#2339D6">See how Doogle works →</a>
+</div>
+<div class="card" style="padding:32px;border-radius:28px;box-shadow:0 24px 60px rgba(47,75,255,.14)">
+<svg viewBox="0 0 480 340" role="img" aria-label="A job poster and a job seeker connected through Doogle" style="width:100%;height:auto">
+<path class="flow" d="M90 90 Q240 190 390 90" fill="none" stroke="#B9C3FF" stroke-width="3" stroke-dasharray="6 8"/>
+<path class="flow" d="M90 250 Q240 150 390 250" fill="none" stroke="#B9C3FF" stroke-width="3" stroke-dasharray="6 8"/>
+<circle r="7" fill="#F2994A"><animateMotion dur="3s" repeatCount="indefinite" path="M90 90 Q240 190 390 90"/></circle>
+<circle r="7" fill="#0E9F8E"><animateMotion dur="3s" repeatCount="indefinite" path="M390 90 Q240 190 90 90"/></circle>
+<g class="fl1"><circle cx="90" cy="90" r="44" fill="#FFE9D2"/><circle cx="90" cy="80" r="14" fill="#F2994A"/><path d="M64 112a26 22 0 0 1 52 0" fill="#F2994A"/></g>
+<g class="fl2"><circle cx="390" cy="90" r="44" fill="#DDF3EE"/><circle cx="390" cy="80" r="14" fill="#0E9F8E"/><path d="M364 112a26 22 0 0 1 52 0" fill="#0E9F8E"/></g>
+<circle class="ring" cx="240" cy="170" r="56" fill="none" stroke="#2F4BFF" stroke-width="3"/><circle cx="240" cy="170" r="56" fill="#2F4BFF"/><text x="240" y="184" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-weight="700" font-size="40" fill="#fff">D</text>
+<rect x="30" y="150" width="130" height="44" rx="12" fill="#fff" stroke="#E4E8F3"/><text x="95" y="177" text-anchor="middle" font-family="Inter,sans-serif" font-size="14" font-weight="600" fill="#0F1B3D">Needs a hand</text>
+<rect x="320" y="150" width="130" height="44" rx="12" fill="#fff" stroke="#E4E8F3"/><text x="385" y="177" text-anchor="middle" font-family="Inter,sans-serif" font-size="14" font-weight="600" fill="#0F1B3D">Has the skills</text>
+<g class="pill"><rect x="150" y="262" width="180" height="48" rx="24" fill="#E3F6F2"/><text x="240" y="292" text-anchor="middle" font-family="Inter,sans-serif" font-size="15" font-weight="600" fill="#0B6B5E">Matched nearby</text></g>
+</svg>
+</div>
+</div>
+</section>
+
+<section id="how" class="sec">
+<div class="c">
+<div class="eyebrow">How it works</div>
+<h2 style="font-size:40px;max-width:640px;margin-bottom:48px">Three simple steps, whichever side you’re on</h2>
+<div class="g" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px">
+<div class="card">
+<span class="tag">For job seekers</span>
+<ol style="margin:20px 0 0;padding:0;list-style:none;display:grid;gap:18px">
+<li style="display:flex;gap:16px"><b style="width:32px;height:32px;border-radius:50%;background:#2F4BFF;color:#fff;display:flex;align-items:center;justify-content:center;flex:none">1</b><span><b>Create your free account</b><br><span style="color:#4A5578">Sign up with your email and mobile number.</span></span></li>
+<li style="display:flex;gap:16px"><b style="width:32px;height:32px;border-radius:50%;background:#2F4BFF;color:#fff;display:flex;align-items:center;justify-content:center;flex:none">2</b><span><b>Add your skills and preferences</b><br><span style="color:#4A5578">Tell us what you do, where and when.</span></span></li>
+<li style="display:flex;gap:16px"><b style="width:32px;height:32px;border-radius:50%;background:#2F4BFF;color:#fff;display:flex;align-items:center;justify-content:center;flex:none">3</b><span><b>Get matched and apply</b><br><span style="color:#4A5578">Receive matching opportunities and apply in a tap.</span></span></li>
+</ol></div>
+<div class="card">
+<span class="tag" style="background:#FFF1E2;color:#9A4A06">For job posters</span>
+<ol style="margin:20px 0 0;padding:0;list-style:none;display:grid;gap:18px">
+<li style="display:flex;gap:16px"><b style="width:32px;height:32px;border-radius:50%;background:#0F1B3D;color:#fff;display:flex;align-items:center;justify-content:center;flex:none">1</b><span><b>Create an account</b><br><span style="color:#4A5578">Register as an individual or a business.</span></span></li>
+<li style="display:flex;gap:16px"><b style="width:32px;height:32px;border-radius:50%;background:#0F1B3D;color:#fff;display:flex;align-items:center;justify-content:center;flex:none">2</b><span><b>Post your task</b><br><span style="color:#4A5578">Describe the job, budget and location.</span></span></li>
+<li style="display:flex;gap:16px"><b style="width:32px;height:32px;border-radius:50%;background:#0F1B3D;color:#fff;display:flex;align-items:center;justify-content:center;flex:none">3</b><span><b>Choose your person</b><br><span style="color:#4A5578">Review interested candidates and select someone.</span></span></li>
+</ol></div>
+</div>
+</div>
+</section>
+
+<section id="categories" class="sec" style="background:#fff">
+<div class="c">
+<div class="eyebrow">Popular categories</div>
+<h2 style="font-size:40px;max-width:640px;margin-bottom:40px">Work for every skill, close to home</h2>
+<div style="display:flex;flex-wrap:wrap;gap:12px">
+<a class="chip" href="#">Gardening and Landscaping</a><a class="chip" href="#">Cleaning Services</a><a class="chip" href="#">Plumbing</a><a class="chip" href="#">Electrical Work</a><a class="chip" href="#">Painting</a><a class="chip" href="#">Construction Assistance</a><a class="chip" href="#">Moving and Delivery</a><a class="chip" href="#">Computer Repairs</a><a class="chip" href="#">Technical Support</a><a class="chip" href="#">Childcare</a><a class="chip" href="#">Pet Care</a><a class="chip" href="#">Handyman Services</a><a class="chip" href="#">Catering</a><a class="chip" href="#">Events and Promotions</a><a class="chip" href="#">General Labour</a><a class="chip" href="#">Administrative Assistance</a><a class="chip" href="#">Other Services</a>
+</div>
+</div>
+</section>
+
+<section id="post" class="sec">
+<div class="c">
+<div style="display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:16px;margin-bottom:40px">
+<div><div class="eyebrow">Opportunities near you</div><h2 style="font-size:40px">Recently posted</h2></div>
+<a href="#" style="font-weight:600;color:#2339D6">Browse all listings →</a></div>
+<div class="g" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+<div class="card" style="padding:24px"><div style="display:flex;justify-content:space-between;gap:8px"><span class="tag">[Category]</span><span class="tag ver">Verified poster</span></div>
+<h3 style="font-size:22px;margin:16px 0 4px">[Job title]</h3><div style="color:#4A5578;font-size:15px">[Suburb, City] · Posted [date]</div>
+<div style="margin:16px 0;font-weight:600;font-size:18px">R[Budget] <span style="font-weight:400;color:#4A5578;font-size:14px">· [Payment structure]</span></div>
+<div style="color:#4A5578;font-size:14px;border-top:1px solid #E4E8F3;padding-top:14px">Skills: [Required skills]<br>Apply by [deadline]</div></div>
+<div class="card" style="padding:24px"><div style="display:flex;justify-content:space-between;gap:8px"><span class="tag">[Category]</span><span class="tag ver">Verified poster</span></div>
+<h3 style="font-size:22px;margin:16px 0 4px">[Job title]</h3><div style="color:#4A5578;font-size:15px">[Suburb, City] · Posted [date]</div>
+<div style="margin:16px 0;font-weight:600;font-size:18px">R[Budget] <span style="font-weight:400;color:#4A5578;font-size:14px">· [Payment structure]</span></div>
+<div style="color:#4A5578;font-size:14px;border-top:1px solid #E4E8F3;padding-top:14px">Skills: [Required skills]<br>Apply by [deadline]</div></div>
+<div class="card" style="padding:24px"><div style="display:flex;justify-content:space-between;gap:8px"><span class="tag">[Category]</span><span class="tag ver">Verified poster</span></div>
+<h3 style="font-size:22px;margin:16px 0 4px">[Job title]</h3><div style="color:#4A5578;font-size:15px">[Suburb, City] · Posted [date]</div>
+<div style="margin:16px 0;font-weight:600;font-size:18px">R[Budget] <span style="font-weight:400;color:#4A5578;font-size:14px">· [Payment structure]</span></div>
+<div style="color:#4A5578;font-size:14px;border-top:1px solid #E4E8F3;padding-top:14px">Skills: [Required skills]<br>Apply by [deadline]</div></div>
+</div>
+</div>
+</section>
+
+<section id="about" class="sec" style="background:#fff">
+<div class="c">
+<div class="eyebrow">Why Doogle</div>
+<h2 style="font-size:40px;max-width:640px;margin-bottom:48px">Built to be free, fair and trusted</h2>
+<div class="g" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+<div><div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2339D6" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 10h5a2 2 0 0 1 0 4H9"/></svg></div><h3 style="font-size:20px;margin-bottom:6px">Free access</h3><p style="margin:0;color:#4A5578">No fees to sign up, post, apply or get matched.</p></div>
+<div><div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2339D6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div><h3 style="font-size:20px;margin-bottom:6px">Verified accounts</h3><p style="margin:0;color:#4A5578">Badges show exactly which checks were completed.</p></div>
+<div><div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2339D6" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/></svg></div><h3 style="font-size:20px;margin-bottom:6px">Intelligent matching</h3><p style="margin:0;color:#4A5578">Skills, distance and availability, with the reasons shown.</p></div>
+<div><div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2339D6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11c0 5-9 11-9 11S3 16 3 11a9 9 0 0 1 18 0z"/><circle cx="12" cy="11" r="3"/></svg></div><h3 style="font-size:20px;margin-bottom:6px">Local opportunities</h3><p style="margin:0;color:#4A5578">Work within the distance you choose.</p></div>
+<div><div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2339D6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a3 3 0 0 1-3 3H8l-5 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3z"/></svg></div><h3 style="font-size:20px;margin-bottom:6px">Secure messaging</h3><p style="margin:0;color:#4A5578">Talk without sharing personal contact details.</p></div>
+<div><div class="ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2339D6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></div><h3 style="font-size:20px;margin-bottom:6px">Community ratings</h3><p style="margin:0;color:#4A5578">Reviews only from genuinely completed jobs.</p></div>
+</div>
+</div>
+</section>
+
+<section id="safety" class="sec">
+<div class="c">
+<div class="g" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:48px;align-items:center;background:#0F1B3D;color:#fff;border-radius:32px;padding:56px 48px">
+<div>
+<div class="eyebrow" style="color:#9FB0FF">Trust and safety</div>
+<h2 style="font-size:36px;margin-bottom:16px">Your safety comes before every listing</h2>
+<p style="color:#C9D2F0;margin:0 0 28px">Risky listings are reviewed before they go live, and you can report or block anyone in one tap.</p>
+<a class="btn" href="#" style="background:#fff;color:#0F1B3D">Visit the Safety Centre</a>
+</div>
+<ul style="margin:0;padding:0;list-style:none;display:grid;gap:14px">
+<li style="background:rgba(255,255,255,.08);border-radius:14px;padding:16px 20px">Doogle will never ask you to pay to apply for a job.</li>
+<li style="background:rgba(255,255,255,.08);border-radius:14px;padding:16px 20px">Never send money to someone promising you employment.</li>
+<li style="background:rgba(255,255,255,.08);border-radius:14px;padding:16px 20px">Meet in safe, public locations where appropriate.</li>
+<li style="background:rgba(255,255,255,.08);border-radius:14px;padding:16px 20px">Do not share passwords, OTPs or sensitive identity documents.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section style="padding:0 0 96px">
+<div class="c" style="text-align:center">
+<div class="cta" style="color:#fff;border-radius:32px;padding:72px 24px">
+<h2 style="font-size:40px;max-width:640px;margin:0 auto 28px">Your next opportunity could be just around the corner.</h2>
+<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap"><a class="btn" href="#" style="background:#fff;color:#2339D6">Join Doogle for free</a><a class="btn" href="#" style="border:1.5px solid #fff;color:#fff">Post your first job</a></div>
+</div>
+</div>
+</section>
+
+<footer style="background:#fff;border-top:1px solid #E4E8F3;padding:56px 0 40px">
+<div class="c">
+<div class="g" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:32px">
+<div><div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:22px;margin-bottom:8px"><span class="brand" style="font-size:34px"><i style="width:48px;height:48px;font-size:28px">D</i><span>Doogle</span></span></div><div style="color:#4A5578;font-size:15px">Opportunities find you.</div></div>
+<div style="display:grid;gap:8px;font-size:15px;align-content:start"><b>Platform</b><a href="#how">How it works</a><a href="#categories">Categories</a><a href="#post">Post a job</a></div>
+<div style="display:grid;gap:8px;font-size:15px;align-content:start"><b>Support</b><a href="#safety">Safety Centre</a><a href="#">FAQ</a><a href="#">Contact us</a></div>
+<div style="display:grid;gap:8px;font-size:15px;align-content:start"><b>Legal</b><a href="#">Privacy Policy</a><a href="#">Terms and Conditions</a><a href="#">Community Guidelines</a></div>
+</div>
+<div style="margin-top:40px;padding-top:24px;border-top:1px solid #E4E8F3;color:#4A5578;font-size:14px">© Doogle. Free for job seekers and job posters.</div>
+</div>
+</footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":3700}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

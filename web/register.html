@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doogle – Create your free account</title>
+
+<link rel="stylesheet" href="css/doogle.css">
+</head>
+<body>
+<div class="pg"><div class="split">
+  <div class="hero">
+    <span class="brand lt xl"><i>D</i><span>Doogle</span></span>
+    <h1 style="font-size:48px;line-height:1.05">Opportunities find you.</h1>
+    <p>Join free. Get matched to local work or find the right helper for your next task.</p>
+    <div style="display:grid;gap:10px;margin-top:12px">
+      <div class="pt">Free to join, apply and post</div>
+      <div class="pt">Verified accounts and secure messaging</div>
+      <div class="pt">Doogle will never ask you to pay to apply</div>
+    </div>
+  </div>
+  <div class="formside"><div class="card formcard flat">
+
+    <!-- Step 1: details -->
+    <section id="signup">
+      <h2 style="font-size:28px;margin-bottom:6px">Create your free account</h2>
+      <div class="mut" style="margin-bottom:20px">It takes about two minutes.</div>
+      <div class="seg2" role="group" aria-label="What do you want to do?">
+        <button type="button" class="btn" id="t-seeker" aria-pressed="true">I want work</button>
+        <button type="button" class="btn" id="t-poster" aria-pressed="false">I need a job done</button>
+      </div>
+      <div id="formerr" role="alert" hidden></div>
+      <form id="f" novalidate style="display:grid;gap:14px;margin-top:6px">
+        <div class="field" id="kindrow" hidden>
+          <label for="kind">I am posting as</label>
+          <select id="kind"><option value="individual">An individual</option><option value="organisation">An organisation</option></select>
+        </div>
+        <div class="field"><label for="n">Full name</label><input id="n" type="text" autocomplete="name" required><div class="errtext" id="n-e"></div></div>
+        <div class="field"><label for="e">Email address</label><input id="e" type="email" autocomplete="email" required><div class="errtext" id="e-e"></div></div>
+        <div class="field"><label for="m">Mobile number</label><input id="m" type="tel" autocomplete="tel" placeholder="e.g. 082 123 4567" required><div class="errtext" id="m-e"></div></div>
+        <div class="field"><label for="pv">Province</label><select id="pv" required><option value="">Loading…</option></select><div class="errtext" id="pv-e"></div></div>
+        <div class="field" id="locrow">
+          <button type="button" class="btn bs" id="loc">Use my current location (helps matching)</button>
+          <div class="help" id="loc-h">Optional. Used only to match you with work near you.</div>
+        </div>
+        <div class="field">
+          <label for="p">Password</label><input id="p" type="password" autocomplete="new-password" required>
+          <div class="bar" aria-hidden="true"><b id="strength"></b></div>
+          <div class="help" id="p-h">At least 10 characters, with a capital letter, a small letter and a number.</div>
+          <div class="errtext" id="p-e"></div>
+        </div>
+        <label class="inline"><input type="checkbox" id="adult">I confirm that I am 18 years or older</label><div class="errtext" id="adult-e"></div>
+        <label class="inline"><input type="checkbox" id="terms">I accept the Terms and Conditions and Privacy Policy</label><div class="errtext" id="terms-e"></div>
+        <label class="inline"><input type="checkbox" id="mkt">Send me tips and news from Doogle (optional)</label>
+        <button class="btn bp tall block" id="go" type="submit">Create account</button>
+        <div class="mut" style="text-align:center">Already a member? <a class="link" href="login.html">Log in</a></div>
+      </form>
+    </section>
+
+    <!-- Step 2: verification codes -->
+    <section id="verify" hidden>
+      <h2 style="font-size:28px;margin-bottom:6px">Verify your account</h2>
+      <div class="mut" style="margin-bottom:16px">Enter the code we sent to your email and the code we sent to your mobile. Codes expire after 10 minutes.</div>
+      <div id="vmsg" role="alert" hidden></div>
+      <div style="display:grid;gap:18px;margin-top:6px">
+        <div class="field"><label for="ve">Email address</label><input id="ve" type="email" autocomplete="email"></div>
+        <div class="field">
+          <label for="vc-email">Email code</label>
+          <div style="display:flex;gap:10px"><input id="vc-email" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 digits"><button type="button" class="btn bp" id="vb-email">Verify</button></div>
+          <div class="help"><span id="vs-email">Not verified yet.</span> <button type="button" class="chip" id="vr-email" style="padding:2px 10px;font-size:13px">Send a new code</button></div>
+        </div>
+        <div class="field">
+          <label for="vc-mobile">Mobile code (SMS)</label>
+          <div style="display:flex;gap:10px"><input id="vc-mobile" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 digits"><button type="button" class="btn bp" id="vb-mobile">Verify</button></div>
+          <div class="help"><span id="vs-mobile">Not verified yet.</span> <button type="button" class="chip" id="vr-mobile" style="padding:2px 10px;font-size:13px">Send a new code</button></div>
+        </div>
+        <div class="warnbox">Doogle will never ask you for your password, and staff will never ask for these codes.</div>
+      </div>
+    </section>
+
+    <!-- Step 3: done -->
+    <section id="done" hidden>
+      <h2 style="font-size:28px;margin-bottom:10px">You're all set</h2>
+      <div class="safebox" style="margin-bottom:18px">Your email and mobile number are verified and your account is active.</div>
+      <a class="btn bp tall block" href="login.html">Log in</a>
+    </section>
+
+  </div></div>
+</div></div>
+<script src="js/doogle.js"></script>
+<script src="js/register.js"></script>
+</body>
+</html>

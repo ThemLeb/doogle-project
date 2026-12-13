@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doogle – Find opportunities</title>
+
+<link rel="stylesheet" href="css/doogle.css">
+</head>
+<body>
+<div class="pg">
+<header class="top">
+  <a class="brand sm" href="find.html"><i>D</i><span>Doogle</span></a>
+  <nav aria-label="Main"><a href="find.html">Find opportunities</a></nav>
+  <div class="acct" id="acct"></div>
+</header>
+<div class="wrap">
+  <h1 style="font-size:40px;margin-bottom:6px">Find opportunities near you</h1>
+  <div class="mut" id="sub" style="margin-bottom:24px">Free to browse. Sign in to see your match scores and apply.</div>
+
+  <form class="card flat" id="sf" style="padding:18px" role="search">
+    <div class="filters">
+      <div class="field"><label for="k">What can you do?</label><input id="k" type="text" maxlength="80" placeholder="Job title, e.g. lawn mowing" autocomplete="off"></div>
+      <div class="field"><label for="pv">Where?</label><select id="pv"><option value="">All of South Africa</option></select></div>
+      <button class="btn bp" type="submit" style="min-height:48px">Search</button>
+    </div>
+  </form>
+
+  <div class="chips" id="cats" role="group" aria-label="Job categories"></div>
+
+  <div class="layout">
+    <aside class="card flat" style="padding:22px" aria-label="Filters">
+      <h3 style="font-size:18px;margin-bottom:14px">Filters</h3>
+      <div style="display:grid;gap:14px">
+        <div class="field">
+          <label for="dist">Distance from me</label>
+          <select id="dist" disabled><option value="5">5 km</option><option value="10">10 km</option><option value="25" selected>25 km</option><option value="50">50 km</option><option value="100">100 km</option></select>
+          <button type="button" class="btn bs" id="loc">Use my location</button>
+          <div class="help" id="loc-h">Turn on your location to filter by distance.</div>
+        </div>
+        <button type="button" class="btn bs" id="reset">Reset</button>
+      </div>
+    </aside>
+    <section aria-label="Results">
+      <div id="status" role="status" aria-live="polite" class="mut" style="margin-bottom:14px"></div>
+      <div id="err" role="alert" hidden></div>
+      <div class="cards" id="list"></div>
+      <div style="text-align:center;margin-top:24px"><button type="button" class="btn bs" id="more" hidden>Load more</button></div>
+    </section>
+  </div>
+  <div class="mut" style="text-align:center;margin-top:28px">Doogle will never ask you to pay to apply for a job.</div>
+</div>
+</div>
+<script src="js/doogle.js"></script>
+<script src="js/find.js"></script>
+</body>
+</html>
