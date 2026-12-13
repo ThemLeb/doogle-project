@@ -555,6 +555,7 @@ export function createApp(d: Deps) {
       if (b.status === 'suspended') await c.query('UPDATE user_sessions SET revoked_at = now() WHERE user_id=$1 AND revoked_at IS NULL', [id]);
       await c.query(`INSERT INTO moderation_records(target_type, target_id, action, reason, moderator_id) VALUES ('user',$1,$2,$3,$4)`, [id, b.status === 'suspended' ? 'suspend' : 'restore', b.reason, u.id]);
     });
+    await auditStaff(u, req, 'user_' + b.status, 'users', id, { reason: b.reason });
     res.json({ ok: true });
   }));
   const REPORT_ADMINS = ['super_admin', 'content_moderator', 'support_agent', 'security_admin'];
@@ -591,11 +592,11 @@ export function createApp(d: Deps) {
     res.json({ ok: true });
   }));
   app.get('/admin/audit-log', h(async (req, res) => {
-    const u = staff(req, ['super_admin']);
+    const u = staff(req, ['super_admin', 'security_admin']);
     const q = page.extend({ entityType: z.string().max(60).optional(), entityId: z.string().max(80).optional(), actorId: uuid.optional(), action: z.string().max(60).optional() }).parse(req.query);
     const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT id::text AS id, actor_id AS "actorId", actor_role AS "actorRole", action, entity_type AS "entityType", entity_id AS "entityId", before_state AS "before", after_state AS "after", created_at AS "createdAt"
-      FROM audit_logs WHERE ($1::text IS NULL OR entity_type=$1) AND ($2::text IS NULL OR entity_id=$2) AND ($3::uuid IS NULL OR actor_id=$3) AND ($4::text IS NULL OR action=$4)
-      ORDER BY audit_logs.id DESC LIMIT $5 OFFSET $6`, [q.entityType ?? null, q.entityId ?? null, q.actorId ?? null, q.action ?? null, q.limit, (q.page - 1) * q.limit]));
+      FROM audit_logs WHERE ($7::boolean OR actor_role NOT LIKE '%super_admin%') AND ($1::text IS NULL OR entity_type=$1) AND ($2::text IS NULL OR entity_id=$2) AND ($3::uuid IS NULL OR actor_id=$3) AND ($4::text IS NULL OR action=$4)
+      ORDER BY audit_logs.id DESC LIMIT $5 OFFSET $6`, [q.entityType ?? null, q.entityId ?? null, q.actorId ?? null, q.action ?? null, q.limit, (q.page - 1) * q.limit, u.roles.includes('super_admin')]));
     res.json({ page: q.page, results: r.rows });
   }));
   // Counts only: no personal data is returned.
