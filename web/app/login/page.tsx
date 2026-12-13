@@ -23,7 +23,7 @@ export default function Login() {
       <Field label="Password" id="p" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       <Turnstile onToken={setCaptcha} resetKey={captchaReset} />
       <div style={{ textAlign: 'right' }}><Link href="/forgot-password" className="mut">Forgot your password?</Link></div>
-    </> : <div className="field"><label htmlFor="authenticator-code">Authenticator code</label><input id="authenticator-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={authenticatorCode} onChange={(e) => setAuthenticatorCode(e.target.value.replace(/\\D/g, '').slice(0, 6))} required /><small className="mut">Enter the current six-digit code from your authenticator app.</small></div>}
+    </> : <div className="field"><label htmlFor="authenticator-code">Authenticator code</label><input id="authenticator-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={authenticatorCode} onChange={(e) => setAuthenticatorCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required /><small className="mut">Enter the current six-digit code from your authenticator app.</small></div>}
     {err && <Msg kind="error">{err}</Msg>}
     <button className="btn bp" disabled={busy || (Boolean(challenge) && authenticatorCode.length !== 6)} style={{ minHeight: 52 }}>{busy ? 'Checking…' : challenge ? 'Verify and continue' : 'Log in'}</button>
     {challenge && <button className="btn bs" type="button" onClick={() => { setChallenge(''); setAuthenticatorCode(''); setErr(''); }}>Cancel authenticator check</button>}
