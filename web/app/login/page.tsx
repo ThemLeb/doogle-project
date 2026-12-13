@@ -5,14 +5,21 @@ import { api, errorText } from '../../lib/api';
 import { Field, Msg } from '../../components/Ui';
 import Turnstile from '../../components/Turnstile';
 export default function Login() {
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [captchaToken, setCaptchaToken] = useState(''); const [captchaReset, setCaptchaReset] = useState(0); const [challenge, setChallenge] = useState(''); const [authenticatorCode, setAuthenticatorCode] = useState('');
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [captchaToken, setCaptchaToken] = useState(''); const [captchaReset, setCaptchaReset] = useState(0); const [challenge, setChallenge] = useState(''); const [authenticatorCode, setAuthenticatorCode] = useState(''); const [enrollmentRequired, setEnrollmentRequired] = useState(false); const [setupSecret, setSetupSecret] = useState('');
   const setCaptcha = useCallback((token: string) => setCaptchaToken(token), []);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (challenge) { await api('/auth/totp/verify', { json: { challenge, code: authenticatorCode } }); window.location.href = '/dashboard'; return; }
-      const result = await api<{ mfaRequired?: boolean; challenge?: string }>('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } });
-      if (result.mfaRequired && result.challenge) { setChallenge(result.challenge); setPassword(''); setBusy(false); return; }
+      if (challenge) { await api(enrollmentRequired ? '/auth/totp/enroll/confirm' : '/auth/totp/verify', { json: { challenge, code: authenticatorCode } }); window.location.href = '/dashboard'; return; }
+      const result = await api<{ mfaRequired?: boolean; enrollmentRequired?: boolean; challenge?: string }>('/auth/login', { json: { email, password, ...(captchaToken ? { captchaToken } : {}) } });
+      if (result.mfaRequired && result.challenge) {
+        setChallenge(result.challenge); setPassword(''); setEnrollmentRequired(result.enrollmentRequired === true);
+        if (result.enrollmentRequired) {
+          const setup = await api<{ secret: string }>('/auth/totp/enroll', { json: { challenge: result.challenge } });
+          setSetupSecret(setup.secret);
+        }
+        setBusy(false); return;
+      }
       window.location.href = '/dashboard';
     } catch (x) { setErr(errorText(x)); if (!challenge) setCaptchaReset((n) => n + 1); setBusy(false); }
   }
@@ -23,10 +30,13 @@ export default function Login() {
       <Field label="Password" id="p" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       <Turnstile onToken={setCaptcha} resetKey={captchaReset} />
       <div style={{ textAlign: 'right' }}><Link href="/forgot-password" className="mut">Forgot your password?</Link></div>
-    </> : <div className="field"><label htmlFor="authenticator-code">Authenticator code</label><input id="authenticator-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={authenticatorCode} onChange={(e) => setAuthenticatorCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required /><small className="mut">Enter the current six-digit code from your authenticator app.</small></div>}
+    </> : <>
+      {enrollmentRequired && <section className="card" style={{ padding: 16, background: '#F5F7FF' }}><strong>Set up your authenticator app</strong><p className="mut">Add this Doogle account in an authenticator app, then enter the six-digit code it shows. Keep this setup key private.</p><code style={{ display: 'block', overflowWrap: 'anywhere', padding: 10, background: '#fff', borderRadius: 8 }}>{setupSecret || 'Preparing secure setup…'}</code></section>}
+      <div className="field"><label htmlFor="authenticator-code">Authenticator code</label><input id="authenticator-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={authenticatorCode} onChange={(e) => setAuthenticatorCode(e.target.value.replace(/\D/g, '').slice(0, 6))} required /><small className="mut">{enrollmentRequired ? 'Enter the code generated after adding the setup key.' : 'Enter the current six-digit code from your authenticator app.'}</small></div>
+      </>}
     {err && <Msg kind="error">{err}</Msg>}
-    <button className="btn bp" disabled={busy || (Boolean(challenge) && authenticatorCode.length !== 6)} style={{ minHeight: 52 }}>{busy ? 'Checking…' : challenge ? 'Verify and continue' : 'Log in'}</button>
-    {challenge && <button className="btn bs" type="button" onClick={() => { setChallenge(''); setAuthenticatorCode(''); setErr(''); }}>Cancel authenticator check</button>}
+    <button className="btn bp" disabled={busy || (Boolean(challenge) && (authenticatorCode.length !== 6 || (enrollmentRequired && !setupSecret)))} style={{ minHeight: 52 }}>{busy ? 'Checking…' : enrollmentRequired ? 'Confirm authenticator and continue' : challenge ? 'Verify and continue' : 'Log in'}</button>
+    {challenge && <button className="btn bs" type="button" onClick={() => { setChallenge(''); setAuthenticatorCode(''); setEnrollmentRequired(false); setSetupSecret(''); setErr(''); }}>Cancel authenticator check</button>}
     <div className="mut" style={{ textAlign: 'center' }}>New to Doogle? <Link href="/register" style={{ color: '#2339D6', fontWeight: 600 }}>Join free</Link></div>
   </form></main>);
 }
