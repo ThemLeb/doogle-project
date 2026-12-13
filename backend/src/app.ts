@@ -12,6 +12,7 @@ import { tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
 import { decryptTotpSecret, encryptTotpSecret, fakeVerify, hashPassword, newOtp, newToken, newTotpSecret, otpHash, passwordOk, safeEqual, sha256, verifyPassword, verifyTotp, matchingTotpStep } from './security.js';
 import { registerIdentityRoutes } from './identity.js';
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticatorTransportFuture, type AuthenticationResponseJSON, type RegistrationResponseJSON, type WebAuthnCredential } from '@simplewebauthn/server';
 
 export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
 type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[]; mfaVerifiedAt?: Date | string | null };
@@ -69,6 +70,7 @@ export function createApp(d: Deps) {
   const auth = (req: Req) => { if (!req.user) throw new HttpError(401, 'Please log in'); return req.user; };
   const asType = (req: Req, t: User['accountType']) => { const u = auth(req); if (u.accountType !== t) throw new HttpError(403, 'Not allowed for this account type'); return u; };
   const ctxOf = (u: User): Ctx => ({ userId: u.id, staff: u.roles.length > 0, role: u.accountType });
+  const webauthnRpId = new URL(config.ALLOWED_ORIGIN).hostname;
   const cookieOpts = { httpOnly: true, sameSite: 'strict' as const, secure: config.NODE_ENV === 'production' || config.COOKIE_SECURE === 'true', path: '/' };
 
   const trySend = async (fn: () => Promise<void>) => { try { await fn(); return true; } catch (e) { console.error('message delivery failed:', (e as Error).message); return false; } };
@@ -170,11 +172,15 @@ export function createApp(d: Deps) {
     if (row.status !== 'active') throw new HttpError(403, 'Please verify your email and mobile number first');
     if ((row.roles as string[]).includes('super_admin')) {
       if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
-      const factor = await tx(pool, { system: true }, (c) => c.query('SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true', [row.id]));
+      const mfaState = await tx(pool, { system: true }, async (c) => {
+        const factor = await c.query('SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true', [row.id]);
+        const passkeys = await c.query('SELECT 1 FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL LIMIT 1', [row.id]);
+        return { factorEnabled: Boolean(factor.rowCount), passkeyAvailable: Boolean(passkeys.rowCount) };
+      });
       const challenge = newToken();
-      const purpose = factor.rowCount ? 'login' : 'enrollment';
+      const purpose = mfaState.factorEnabled ? 'login' : 'enrollment';
       await tx(pool, { system: true }, (c) => c.query(`INSERT INTO mfa_login_challenges(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,$3,now()+interval '5 minutes')`, [sha256(challenge), row.id, purpose]));
-      res.status(202).json({ mfaRequired: true, enrollmentRequired: !factor.rowCount, challenge });
+      res.status(202).json({ mfaRequired: true, enrollmentRequired: !mfaState.factorEnabled, passkeyAvailable: mfaState.factorEnabled && mfaState.passkeyAvailable, challenge });
       return;
     }
     const token = newToken();
@@ -274,6 +280,78 @@ export function createApp(d: Deps) {
     });
     if (!ok) throw new HttpError(401, 'Invalid or expired enrollment challenge');
     res.setHeader('Cache-Control', 'no-store').cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
+  }));
+  auth_.post('/webauthn/options', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/) }).parse(req.body);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const challenge = await c.query("SELECT user_id FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='login' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const ownerId = challenge.rows[0]?.user_id as string | undefined;
+      if (!ownerId) return null;
+      const owner = await c.query("SELECT u.email FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'", [ownerId]);
+      const factors = await c.query("SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true", [ownerId]);
+      const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [ownerId]);
+      if (!owner.rowCount || !factors.rowCount || !keys.rowCount) return null;
+      const options = await generateAuthenticationOptions({
+        rpID: webauthnRpId, userVerification: 'required',
+        allowCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransportFuture[] })),
+      });
+      await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'authentication',now()+interval '5 minutes')", [ownerId, options.challenge]);
+      return options;
+    });
+    if (!result) throw new HttpError(400, 'Passkey sign-in is not available for this challenge');
+    res.setHeader('Cache-Control', 'no-store').json(result);
+  }));
+  auth_.post('/webauthn/verify', mfaLimiter, h(async (req, res) => {
+    const b = z.object({
+      loginChallenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/),
+      webauthnChallenge: z.string().min(20).max(200),
+      credential: z.unknown(),
+    }).parse(req.body);
+    const setup = await tx(pool, { system: true }, async (c) => {
+      const login = await c.query("SELECT token_hash,user_id FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='login' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.loginChallenge)]);
+      const userId = login.rows[0]?.user_id as string | undefined;
+      if (!userId) return null;
+      const challenge = await c.query("SELECT id FROM owner_webauthn_challenges WHERE user_id=$1 AND challenge=$2 AND purpose='authentication' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [userId, b.webauthnChallenge]);
+      if (!challenge.rowCount) return null;
+      const credentialId = (b.credential as { id?: unknown })?.id;
+      if (typeof credentialId !== 'string') return null;
+      const key = await c.query("SELECT id,credential_id,public_key,counter,transports FROM owner_passkeys WHERE user_id=$1 AND credential_id=$2 AND revoked_at IS NULL FOR UPDATE", [userId, credentialId]);
+      if (!key.rows[0]) return null;
+      return { userId, loginTokenHash: login.rows[0].token_hash as string, key: key.rows[0] };
+    });
+    if (!setup) throw new HttpError(401, 'Invalid or expired passkey challenge');
+    const credential: WebAuthnCredential = {
+      id: setup.key.credential_id,
+      publicKey: new Uint8Array(setup.key.public_key),
+      counter: Number(setup.key.counter),
+      transports: setup.key.transports as AuthenticatorTransportFuture[],
+    };
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: b.credential as AuthenticationResponseJSON,
+        expectedChallenge: b.webauthnChallenge,
+        expectedOrigin: config.ALLOWED_ORIGIN,
+        expectedRPID: webauthnRpId,
+        requireUserVerification: true,
+        credential,
+      });
+    } catch {
+      throw new HttpError(401, 'Passkey verification failed');
+    }
+    if (!verification.verified) throw new HttpError(401, 'Passkey verification failed');
+    const token = newToken();
+    await tx(pool, { system: true }, async (c) => {
+      const consumed = await c.query("UPDATE owner_webauthn_challenges SET consumed_at=now() WHERE challenge=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() RETURNING id", [b.webauthnChallenge, setup.userId]);
+      const login = await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() RETURNING user_id", [setup.loginTokenHash]);
+      if (!consumed.rowCount || !login.rowCount) throw new HttpError(401, 'Passkey challenge has already been used');
+      await c.query("UPDATE owner_passkeys SET counter=$2,last_used_at=now() WHERE id=$1 AND revoked_at IS NULL", [setup.key.id, verification.authenticationInfo.newCounter]);
+      await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [setup.userId]);
+      await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [setup.userId, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_passkey_login','user',$1,$2,$3,'{\"method\":\"webauthn\"}'::jsonb)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
+    });
+    res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
   auth_.post('/logout', h(async (req, res) => {
     const tok = req.cookies?.doogle_session as string | undefined;
