@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           source <(bash ./tests/setup_test_db.sh)
-          trap './tests/cleanup_test_db.sh || true' EXIT
+          trap 'bash ./tests/cleanup_test_db.sh || true' EXIT
           npm run typecheck
           npm test
   web:
