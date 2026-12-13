@@ -253,6 +253,61 @@ export function createApp(d: Deps) {
   app.use('/auth', auth_);
 
   // ================= ME =================
+  app.get('/me/mfa/totp', h(async (req, res) => {
+    const u = auth(req);
+    const r = await tx(pool, { system: true }, (c) => c.query("SELECT enabled,pending_expires_at>now() AS pending FROM user_totp_factors WHERE user_id=$1", [u.id]));
+    res.setHeader('Cache-Control', 'no-store').json({ enabled: r.rows[0]?.enabled === true, pending: r.rows[0]?.pending === true });
+  }));
+  app.post('/me/mfa/totp/enroll', h(async (req, res) => {
+    const u = auth(req); const b = z.object({ password: z.string().max(128) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Authenticator enrollment is not configured');
+    const account = await tx(pool, { system: true }, (c) => c.query("SELECT email,password_hash FROM users WHERE id=$1 AND status='active'", [u.id]));
+    if (!account.rows[0] || !(await verifyPassword(account.rows[0].password_hash, b.password))) throw new HttpError(401, 'Current password is incorrect');
+    const secret = newTotpSecret();
+    const encrypted = encryptTotpSecret(secret, encryptionKey);
+    const saved = await tx(pool, { system: true }, (c) => c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [u.id, encrypted]));
+    if (!saved.rowCount) throw new HttpError(409, 'An authenticator is already enabled');
+    const label = encodeURIComponent('Doogle:' + account.rows[0].email);
+    const uri = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=Doogle&algorithm=SHA1&digits=6&period=30";
+    res.setHeader('Cache-Control', 'no-store').json({ secret, otpauthUri: uri, expiresInSeconds: 900 });
+  }));
+  app.post('/me/mfa/totp/confirm', h(async (req, res) => {
+    const u = auth(req); const b = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Authenticator enrollment is not configured');
+    const result = await tx(pool, { system: true }, async (c) => {
+      const f = await c.query("SELECT secret_encrypted,enabled,pending_expires_at FROM user_totp_factors WHERE user_id=$1 FOR UPDATE", [u.id]);
+      const row = f.rows[0];
+      if (!row || row.enabled || !row.pending_expires_at || new Date(row.pending_expires_at) <= new Date()) return false;
+      const secret = decryptTotpSecret(row.secret_encrypted, encryptionKey);
+      if (!verifyTotp(secret, b.code)) return false;
+      await c.query("UPDATE user_totp_factors SET enabled=true,confirmed_at=now(),pending_expires_at=NULL,updated_at=now() WHERE user_id=$1", [u.id]);
+      return true;
+    });
+    if (!result) throw new HttpError(400, 'Invalid code or enrollment expired. Start again.');
+    res.json({ enabled: true });
+  }));
+  app.post('/me/mfa/totp/disable', h(async (req, res) => {
+    const u = auth(req);
+    if (u.roles.includes('super_admin')) throw new HttpError(403, 'Owner MFA can only be changed through the audited recovery procedure');
+    const b = z.object({ password: z.string().max(128), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Authenticator service is not configured');
+    const result = await tx(pool, { system: true }, async (c) => {
+      const account = await c.query("SELECT password_hash FROM users WHERE id=$1", [u.id]);
+      const f = await c.query("SELECT secret_encrypted,enabled FROM user_totp_factors WHERE user_id=$1 FOR UPDATE", [u.id]);
+      if (!account.rows[0] || !f.rows[0]?.enabled || !(await verifyPassword(account.rows[0].password_hash, b.password))) return false;
+      const secret = decryptTotpSecret(f.rows[0].secret_encrypted, encryptionKey);
+      if (!verifyTotp(secret, b.code)) return false;
+      await c.query("DELETE FROM user_totp_factors WHERE user_id=$1", [u.id]);
+      return true;
+    });
+    if (!result) throw new HttpError(401, 'Could not verify password and authenticator code');
+    res.json({ enabled: false });
+  }));
+
+
   app.get('/me', h(async (req, res) => {
     const u = auth(req);
     const r = await tx(pool, ctxOf(u), async (c) => ({
