@@ -12,7 +12,7 @@ import { tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
 import { decryptTotpSecret, encryptTotpSecret, fakeVerify, hashPassword, newOtp, newToken, newTotpSecret, otpHash, passwordOk, safeEqual, sha256, verifyPassword, verifyTotp, matchingTotpStep } from './security.js';
 import { registerIdentityRoutes } from './identity.js';
-import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticatorTransportFuture, type AuthenticationResponseJSON, type RegistrationResponseJSON, type WebAuthnCredential } from '@simplewebauthn/server';
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticatorTransport, type AuthenticationResponseJSON, type RegistrationResponseJSON, type WebAuthnCredential } from '@simplewebauthn/server';
 
 export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
 type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[]; mfaVerifiedAt?: Date | string | null };
@@ -293,7 +293,7 @@ export function createApp(d: Deps) {
       if (!owner.rowCount || !factors.rowCount || !keys.rowCount) return null;
       const options = await generateAuthenticationOptions({
         rpID: webauthnRpId, userVerification: 'required',
-        allowCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransportFuture[] })),
+        allowCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransport[] })),
       });
       await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'authentication',now()+interval '5 minutes')", [ownerId, options.challenge]);
       return options;
@@ -324,7 +324,7 @@ export function createApp(d: Deps) {
       id: setup.key.credential_id,
       publicKey: new Uint8Array(setup.key.public_key),
       counter: Number(setup.key.counter),
-      transports: setup.key.transports as AuthenticatorTransportFuture[],
+      transports: setup.key.transports as AuthenticatorTransport[],
     };
     let verification;
     try {
@@ -409,7 +409,7 @@ export function createApp(d: Deps) {
         attestationType: 'none',
         supportedAlgorithmIDs: [-7, -257],
         authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
-        excludeCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransportFuture[] })),
+        excludeCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransport[] })),
       });
       await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'registration',now()+interval '5 minutes')", [u.id, options.challenge]);
       return options;
