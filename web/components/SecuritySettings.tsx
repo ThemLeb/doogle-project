@@ -75,10 +75,11 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
     </div>}
     {status.enabled ? <>
       <span className="tag ok">Authenticator enabled</span>
-      <Field label="Current password" id="mfa-disable-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <Field label="Current authenticator code" id="mfa-disable-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
-      <button className="btn bs" type="button" disabled={busy || code.length !== 6 || !password} onClick={() => void disable()}>{busy ? 'Working…' : 'Disable authenticator'}</button>
-      <small className="mut">Owner accounts must use the audited recovery process to change MFA.</small>
+      {!isSuperAdmin ? <>
+        <Field label="Current password" id="mfa-disable-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Field label="Current authenticator code" id="mfa-disable-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+        <button className="btn bs" type="button" disabled={busy || code.length !== 6 || !password} onClick={() => void disable()}>{busy ? 'Working…' : 'Disable authenticator'}</button>
+      </> : <small className="mut">Owner authenticator changes require the audited recovery process.</small>}
     </> : <>
       {!secret ? <>
         <span className="tag warn">{status.pending ? 'Setup started; verify or start again' : 'Authenticator not enabled'}</span>
