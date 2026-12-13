@@ -329,7 +329,11 @@ export function createApp(d: Deps) {
   }));
   app.get('/jobs/:id', h(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
-    const r = await tx(pool, {}, (c) => c.query('SELECT * FROM v_public_jobs WHERE id=$1', [id]));
+    const r = await tx(pool, {}, (c) => c.query(`SELECT v.*, p.display_name AS poster_display_name, p.bio AS poster_bio, p.province AS poster_province, p.languages AS poster_languages, p.review_count AS poster_review_count, p.communication AS poster_communication, p.reliability AS poster_reliability, p.professionalism AS poster_professionalism, p.quality_of_work AS poster_quality_of_work, p.punctuality AS poster_punctuality, p.basic_verified AS poster_basic_verified, p.identity_verified AS poster_identity_verified, p.portfolio_url AS poster_portfolio_url
+      FROM v_public_jobs v
+      LEFT JOIN job_listings l ON l.id = v.id
+      LEFT JOIN v_public_profiles p ON p.user_id = l.poster_id
+      WHERE v.id=$1`, [id]));
     if (!r.rows[0]) throw new HttpError(404, 'Job not found');
     res.json(r.rows[0]);
   }));
