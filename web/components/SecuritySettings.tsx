@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api, errorText } from '../lib/api';
 import { Field, Msg } from './Ui';
-import { createPasskey, type WebAuthnCreationOptions } from '../lib/webauthn';
+import { createPasskey, getPasskey, type WebAuthnCreationOptions, type WebAuthnRequestOptions } from '../lib/webauthn';
 
 type Status = { enabled: boolean; pending: boolean };
 type Passkey = { id: string; name: string; createdAt: string; lastUsedAt: string | null };
@@ -18,6 +18,9 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
   const [passkeys, setPasskeys] = useState<Passkey[]>([]);
   const [passkeyName, setPasskeyName] = useState('Doogle passkey');
   const [registrationOptions, setRegistrationOptions] = useState<WebAuthnCreationOptions | null>(null);
+  const [ownerProofOptions, setOwnerProofOptions] = useState<WebAuthnRequestOptions | null>(null);
+  const [ownerProofToken, setOwnerProofToken] = useState('');
+  const [ownerProofExpiresAt, setOwnerProofExpiresAt] = useState('');
   async function refresh() { setStatus(await api<Status>('/me/mfa/totp')); }
   async function refreshPasskeys() { if (isSuperAdmin) setPasskeys(await api<Passkey[]>('/me/mfa/passkeys')); }
   useEffect(() => { refresh().catch((e) => setError(errorText(e))); if (isSuperAdmin) refreshPasskeys().catch((e) => setError(errorText(e))); }, [isSuperAdmin]);
@@ -54,6 +57,27 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
       await refreshPasskeys();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
+  async function prepareOwnerProof() {
+    setError(''); setNotice(''); setOwnerProofToken(''); setBusy(true);
+    try {
+      const options = await api<WebAuthnRequestOptions>('/me/owner-proof/options', { method: 'POST', json: {} });
+      setOwnerProofOptions(options); setNotice('Confirm with your passkey to issue a five-minute ownership proof.');
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function revealOwnerProof() {
+    if (!ownerProofOptions) return;
+    setError(''); setNotice(''); setBusy(true);
+    try {
+      const credential = await getPasskey(ownerProofOptions);
+      const result = await api<{ proof: string; expiresAt: string }>('/me/owner-proof', { method: 'POST', json: { challenge: ownerProofOptions.challenge, credential } });
+      setOwnerProofOptions(null); setOwnerProofToken(result.proof); setOwnerProofExpiresAt(result.expiresAt);
+      setNotice('Ownership proof created. It expires in five minutes and is visible only in this page session.');
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function copyOwnerProof() {
+    try { await navigator.clipboard.writeText(ownerProofToken); setNotice('Proof copied. Share it only with the person who requested verification.'); }
+    catch { setNotice('Copy is unavailable in this browser. Select and copy the proof manually.'); }
+  }
   async function revokePasskey(id: string) {
     if (!window.confirm('Remove this passkey from your owner account?')) return;
     setError(''); setNotice(''); setBusy(true);
@@ -83,6 +107,14 @@ export default function SecuritySettings({ isSuperAdmin = false }: { isSuperAdmi
         ? <button className="btn bp" type="button" disabled={busy || !status.enabled || !passkeyName.trim()} onClick={() => void preparePasskey()}>{busy ? 'Preparing…' : 'Prepare passkey'}</button>
         : <><button className="btn bp" type="button" disabled={busy || !passkeyName.trim()} onClick={() => void registerPasskey()}>{busy ? 'Waiting for your device…' : 'Create passkey'}</button><button className="btn bs" type="button" disabled={busy} onClick={() => setRegistrationOptions(null)}>Cancel setup</button></>}
       {!status.enabled && <small className="mut">Enable your authenticator before adding a passkey.</small>}
+    </div>}
+    {isSuperAdmin && <div className="safebox" style={{ display: 'grid', gap: 10 }}>
+      <div><b>Show ownership on demand</b><p className="mut">Your ownership is not shown during normal use. When requested, confirm with a registered passkey to create a signed proof valid for five minutes. The proof contains your name and owner role, not your email or account ID.</p></div>
+      {!ownerProofOptions
+        ? <button className="btn bs" type="button" disabled={busy || !passkeys.length} onClick={() => void prepareOwnerProof()}>{busy ? 'Preparing…' : 'Prepare ownership proof'}</button>
+        : <><button className="btn bp" type="button" disabled={busy} onClick={() => void revealOwnerProof()}>{busy ? 'Waiting for your passkey…' : 'Confirm and show owner proof'}</button><button className="btn bs" type="button" disabled={busy} onClick={() => setOwnerProofOptions(null)}>Cancel</button></>}
+      {!passkeys.length && <small className="mut">Register an owner passkey before requesting proof.</small>}
+      {ownerProofToken && <><label htmlFor="owner-proof-token">Short-lived signed proof (expires {new Date(ownerProofExpiresAt).toLocaleTimeString()})</label><textarea id="owner-proof-token" readOnly value={ownerProofToken} rows={4} style={{ width: '100%', overflowWrap: 'anywhere' }} /><button className="btn bs" type="button" onClick={() => void copyOwnerProof()}>Copy proof</button><a href="/verify-owner" className="mut">Open Doogle’s public proof verifier</a></>}
     </div>}
     {status.enabled ? <>
       <span className="tag ok">Authenticator enabled</span>
