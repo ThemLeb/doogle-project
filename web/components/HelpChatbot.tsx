@@ -17,6 +17,24 @@ function answer(question: string): Message {
   return { from: 'helper', text: 'I can point you to Doogle help, but I may not have the answer. Please contact support and describe the issue. Do not send passwords, verification codes, banking PINs, or identity documents in this chat.', links: [{ label: 'Help and support', href: '/support' }, { label: 'Safety guidance', href: '/safety' }] };
 }
 
+function HelperAvatar({ size = 34 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 48 48" fill="none" style={{ flex: 'none', filter: 'drop-shadow(0 3px 8px #73f4ef44)' }}>
+      <path d="M24 4v5" stroke="#b8ffd0" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="24" cy="4" r="3" fill="#ff61bb" />
+      <rect x="7" y="11" width="34" height="29" rx="11" fill="url(#doogle-bot-shell)" stroke="#9efff7" strokeWidth="1.5" />
+      <path d="M13 11V9a3 3 0 0 1 3-3h16a3 3 0 0 1 3 3v2" fill="#142b38" stroke="#9efff7" strokeWidth="1.5" />
+      <rect x="12" y="17" width="24" height="14" rx="7" fill="#08131a" />
+      <circle cx="19" cy="24" r="2.4" fill="#73f4ef" />
+      <circle cx="29" cy="24" r="2.4" fill="#73f4ef" />
+      <path d="M19 34c1.4 1.6 3.1 2.4 5 2.4s3.6-.8 5-2.4" stroke="#d8ff76" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="4.5" cy="24" r="2" fill="#ff61bb" />
+      <circle cx="43.5" cy="24" r="2" fill="#ff61bb" />
+      <defs><linearGradient id="doogle-bot-shell" x1="9" y1="12" x2="39" y2="40" gradientUnits="userSpaceOnUse"><stop stopColor="#73f4ef" /><stop offset="1" stopColor="#b8ffd0" /></linearGradient></defs>
+    </svg>
+  );
+}
+
 export default function HelpChatbot() {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
@@ -39,8 +57,8 @@ export default function HelpChatbot() {
   return (
     <div style={{ position: 'fixed', right: 20, bottom: 20, zIndex: 1000 }}>
       {open && <section id="doogle-help-chat" role="dialog" aria-label="Doogle automated help" style={{ width: 'min(360px, calc(100vw - 32px))', height: 'min(520px, calc(100dvh - 110px))', marginBottom: 12, background: '#fff', border: '1px solid #dbe3f2', borderRadius: 18, boxShadow: '0 18px 60px #15234b33', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <header style={{ padding: '14px 16px', background: '#16244a', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div><b>Doogle helper</b><div style={{ fontSize: 12, opacity: .8 }}>Automated · messages stay in this browser</div></div>
+        <header style={{ padding: '14px 16px', background: '#16244a', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}><HelperAvatar size={38} /><span><b>Doogle helper</b><div style={{ fontSize: 12, opacity: .8 }}>Automated · messages stay in this browser</div></span></div>
           <button type="button" aria-label="Close help chat" onClick={() => setOpen(false)} style={{ color: 'inherit', background: 'transparent', border: 0, fontSize: 24, cursor: 'pointer' }}>×</button>
         </header>
         <div aria-live="polite" style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'grid', alignContent: 'start', gap: 10 }}>
@@ -56,7 +74,7 @@ export default function HelpChatbot() {
           <button className="btn bp" type="submit" disabled={!input.trim()}>Send</button>
         </form>
       </section>}
-      <button type="button" className="btn bp" aria-expanded={open} aria-controls="doogle-help-chat" onClick={() => setOpen((value) => !value)} style={{ borderRadius: 999, boxShadow: '0 8px 24px #17264b33' }}>{open ? 'Close help' : 'Need help?'}</button>
+      <button type="button" className="btn bp" aria-expanded={open} aria-controls="doogle-help-chat" onClick={() => setOpen((value) => !value)} style={{ borderRadius: 999, boxShadow: '0 8px 24px #17264b33' }}>{open ? <><span aria-hidden="true" style={{ marginRight: 8 }}>×</span>Close help</> : <><HelperAvatar size={30} /><span style={{ marginLeft: 9 }}>Need help?</span></>}</button>
     </div>
   );
 }
