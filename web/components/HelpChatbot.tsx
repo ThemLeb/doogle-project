@@ -56,15 +56,15 @@ export default function HelpChatbot() {
   }
   return (
     <div style={{ position: 'fixed', right: 20, bottom: 20, zIndex: 1000 }}>
-      {open && <section id="doogle-help-chat" role="dialog" aria-label="Doogle automated help" style={{ width: 'min(360px, calc(100vw - 32px))', height: 'min(520px, calc(100dvh - 110px))', marginBottom: 12, background: '#fff', border: '1px solid #dbe3f2', borderRadius: 18, boxShadow: '0 18px 60px #15234b33', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {open && <section id="doogle-help-chat" role="dialog" aria-label="Doogle automated help" style={{ width: 'min(360px, calc(100vw - 32px))', height: 'min(520px, calc(100dvh - 110px))', marginBottom: 12, background: '#10182a', color: '#eef5ff', border: '1px solid #273651', borderRadius: 18, boxShadow: '0 18px 60px #15234b33', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <header style={{ padding: '14px 16px', background: '#16244a', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}><HelperAvatar size={38} /><span><b>Doogle helper</b><div style={{ fontSize: 12, opacity: .8 }}>Automated · messages stay in this browser</div></span></div>
           <button type="button" aria-label="Close help chat" onClick={() => setOpen(false)} style={{ color: 'inherit', background: 'transparent', border: 0, fontSize: 24, cursor: 'pointer' }}>×</button>
         </header>
         <div aria-live="polite" style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'grid', alignContent: 'start', gap: 10 }}>
-          {messages.map((message, index) => <div key={index} style={{ justifySelf: message.from === 'user' ? 'end' : 'start', maxWidth: '90%', background: message.from === 'user' ? '#e9efff' : '#f5f7fb', borderRadius: 12, padding: 11, whiteSpace: 'pre-wrap' }}>
+          {messages.map((message, index) => <div key={index} style={{ justifySelf: message.from === 'user' ? 'end' : 'start', maxWidth: '90%', background: message.from === 'user' ? '#123039' : '#151f34', color: '#eef5ff', border: '1px solid #ffffff14', borderRadius: 12, padding: 11, whiteSpace: 'pre-wrap' }}>
             <p style={{ margin: 0, fontSize: 14 }}>{message.text}</p>
-            {message.links?.map((link) => <div key={link.href}><Link href={link.href} onClick={() => setOpen(false)} style={{ display: 'inline-block', marginTop: 8, color: '#284fca', textDecoration: 'underline', fontWeight: 600 }}>{link.label} →</Link></div>)}
+            {message.links?.map((link) => <div key={link.href}><Link href={link.href} onClick={() => setOpen(false)} style={{ display: 'inline-block', marginTop: 8, color: '#73f4ef', textDecoration: 'underline', fontWeight: 600 }}>{link.label} →</Link></div>)}
           </div>)}
           <div ref={end} />
         </div>
