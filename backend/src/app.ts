@@ -546,7 +546,7 @@ export function createApp(d: Deps) {
     });
     res.setHeader('Cache-Control', 'no-store').json(proofResult);
   }));
-  app.post('/owner-proof/verify', burst(30, 15 * 60_000, 'Too many proof checks. Try again later.'), h(async (req, res) => {
+  app.post('/owner-proof/verify', rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many proof checks. Try again later.' } }), h(async (req, res) => {
     const b = z.object({ proof: z.string().min(50).max(3000) }).parse(req.body);
     const parts = b.proof.split('.');
     if (parts.length !== 3) throw new HttpError(400, 'Invalid ownership proof');
