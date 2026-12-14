@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
-import { randomUUID } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -71,6 +71,27 @@ export function createApp(d: Deps) {
   const asType = (req: Req, t: User['accountType']) => { const u = auth(req); if (u.accountType !== t) throw new HttpError(403, 'Not allowed for this account type'); return u; };
   const ctxOf = (u: User): Ctx => ({ userId: u.id, staff: u.roles.length > 0, role: u.accountType });
   const webauthnRpId = new URL(config.ALLOWED_ORIGIN).hostname;
+  const ownerProofSigningKey = () => {
+    if (!config.OWNER_PROOF_PRIVATE_KEY_B64) throw new HttpError(503, 'Owner proof signing is not configured');
+    try {
+      return createPrivateKey({ key: Buffer.from(config.OWNER_PROOF_PRIVATE_KEY_B64, 'base64'), format: 'der', type: 'pkcs8' });
+    } catch {
+      throw new HttpError(503, 'Owner proof signing key is invalid');
+    }
+  };
+  const encodeProofPart = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const signOwnerProof = (ownerRef: string, ownerName: string) => {
+    const now = Math.floor(Date.now() / 1000);
+    const header = encodeProofPart({ alg: 'EdDSA', typ: 'DoogleOwnerProof' });
+    const payload = encodeProofPart({
+      iss: 'Doogle', aud: 'doogle-owner-proof', ownerRef, name: ownerName,
+      role: 'Doogle owner', jti: randomUUID(), iat: now, exp: now + 300,
+    });
+    const signingInput = header + '.' + payload;
+    const signature = cryptoSign(null, Buffer.from(signingInput), ownerProofSigningKey()).toString('base64url');
+    return { proof: signingInput + '.' + signature, expiresAt: new Date((now + 300) * 1000).toISOString() };
+  };
+
   const cookieOpts = { httpOnly: true, sameSite: 'strict' as const, secure: config.NODE_ENV === 'production' || config.COOKIE_SECURE === 'true', path: '/' };
 
   const trySend = async (fn: () => Promise<void>) => { try { await fn(); return true; } catch (e) { console.error('message delivery failed:', (e as Error).message); return false; } };
@@ -466,6 +487,95 @@ export function createApp(d: Deps) {
     });
     if (!result) throw new HttpError(404, 'Passkey not found');
     res.json({ ok: true });
+  }));
+
+  app.post('/me/owner-proof/options', mfaLimiter, h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    if (!config.OWNER_PROOF_PRIVATE_KEY_B64) throw new HttpError(503, 'Owner proof signing is not configured');
+    const result = await tx(pool, { system: true }, async (c) => {
+      const owner = await c.query("SELECT p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id JOIN user_roles r ON r.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'", [u.id]);
+      if (!owner.rows[0] || owner.rows[0].full_name !== 'Themba Lebese') throw new HttpError(403, 'Owner proof is not available for this account');
+      const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [u.id]);
+      if (!keys.rowCount) throw new HttpError(409, 'Register an owner passkey before requesting ownership proof');
+      const options = await generateAuthenticationOptions({
+        rpID: webauthnRpId, userVerification: 'required',
+        allowCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransport[] })),
+      });
+      await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'owner_proof',now()+interval '5 minutes')", [u.id, options.challenge]);
+      return options;
+    });
+    res.setHeader('Cache-Control', 'no-store').json(result);
+  }));
+  app.post('/me/owner-proof', mfaLimiter, h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const b = z.object({ challenge: z.string().min(20).max(200), credential: z.unknown() }).parse(req.body);
+    const setup = await tx(pool, { system: true }, async (c) => {
+      const challenge = await c.query("SELECT id FROM owner_webauthn_challenges WHERE user_id=$1 AND challenge=$2 AND purpose='owner_proof' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [u.id, b.challenge]);
+      if (!challenge.rowCount) return null;
+      const owner = await c.query("SELECT p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id JOIN user_roles r ON r.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'", [u.id]);
+      if (!owner.rows[0] || owner.rows[0].full_name !== 'Themba Lebese') return null;
+      const credentialId = (b.credential as { id?: unknown })?.id;
+      if (typeof credentialId !== 'string') return null;
+      const key = await c.query("SELECT id,credential_id,public_key,counter,transports FROM owner_passkeys WHERE user_id=$1 AND credential_id=$2 AND revoked_at IS NULL FOR UPDATE", [u.id, credentialId]);
+      if (!key.rows[0]) return null;
+      return { challengeId: challenge.rows[0].id as string, ownerName: owner.rows[0].full_name as string, key: key.rows[0] };
+    });
+    if (!setup) throw new HttpError(400, 'Ownership proof challenge is invalid or expired');
+    const credential: WebAuthnCredential = {
+      id: setup.key.credential_id, publicKey: new Uint8Array(setup.key.public_key),
+      counter: Number(setup.key.counter), transports: setup.key.transports as AuthenticatorTransport[],
+    };
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: b.credential as AuthenticationResponseJSON,
+        expectedChallenge: b.challenge, expectedOrigin: config.ALLOWED_ORIGIN,
+        expectedRPID: webauthnRpId, requireUserVerification: true, credential,
+      });
+    } catch {
+      throw new HttpError(401, 'Passkey confirmation failed');
+    }
+    if (!verification.verified) throw new HttpError(401, 'Passkey confirmation failed');
+    const proofResult = signOwnerProof(sha256(u.id), setup.ownerName);
+    await tx(pool, { system: true }, async (c) => {
+      const consumed = await c.query("UPDATE owner_webauthn_challenges SET consumed_at=now() WHERE id=$1 AND user_id=$2 AND purpose='owner_proof' AND consumed_at IS NULL AND expires_at>now() RETURNING id", [setup.challengeId, u.id]);
+      if (!consumed.rowCount) throw new HttpError(400, 'Ownership proof challenge has already been used');
+      await c.query("UPDATE owner_passkeys SET counter=GREATEST(counter,$2),last_used_at=now() WHERE id=$1 AND revoked_at IS NULL", [setup.key.id, verification.authenticationInfo.newCounter]);
+      const proofPayload = JSON.parse(Buffer.from(proofResult.proof.split('.')[1], 'base64url').toString('utf8')) as { jti: string; exp: number };
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_proof_issued','owner_proof',$2,$3,$4,jsonb_build_object('expiresAt',to_timestamp($5)))", [u.id, proofPayload.jti, req.ip ?? null, req.get('user-agent') ?? null, proofPayload.exp]);
+    });
+    res.setHeader('Cache-Control', 'no-store').json(proofResult);
+  }));
+  app.post('/owner-proof/verify', burst(30, 15 * 60_000, 'Too many proof checks. Try again later.'), h(async (req, res) => {
+    const b = z.object({ proof: z.string().min(50).max(3000) }).parse(req.body);
+    const parts = b.proof.split('.');
+    if (parts.length !== 3) throw new HttpError(400, 'Invalid ownership proof');
+    const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
+    let header: unknown, rawClaims: unknown;
+    try {
+      header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8'));
+      rawClaims = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
+    } catch { throw new HttpError(400, 'Invalid ownership proof'); }
+    if (!header || typeof header !== 'object' || (header as { alg?: unknown }).alg !== 'EdDSA' || (header as { typ?: unknown }).typ !== 'DoogleOwnerProof') throw new HttpError(400, 'Invalid ownership proof');
+    const claims = z.object({
+      iss: z.literal('Doogle'), aud: z.literal('doogle-owner-proof'),
+      ownerRef: z.string().regex(/^[a-f0-9]{64}$/), name: z.literal('Themba Lebese'),
+      role: z.literal('Doogle owner'), jti: z.string().uuid(),
+      iat: z.number().int(), exp: z.number().int(),
+    }).strict().safeParse(rawClaims);
+    if (!claims.success) throw new HttpError(400, 'Invalid ownership proof');
+    const now = Math.floor(Date.now() / 1000);
+    if (claims.data.exp <= now || claims.data.iat > now + 30 || claims.data.exp - claims.data.iat > 300) throw new HttpError(400, 'Ownership proof expired or has invalid dates');
+    const validSignature = cryptoVerify(null, Buffer.from(headerPart + '.' + payloadPart), createPublicKey(ownerProofSigningKey()), Buffer.from(signaturePart, 'base64url'));
+    if (!validSignature) throw new HttpError(400, 'Invalid ownership proof signature');
+    const activeOwner = await tx(pool, { system: true }, (c) => c.query("SELECT u.id,p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id JOIN user_roles r ON r.user_id=u.id WHERE u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'"));
+    const current = activeOwner.rows[0];
+    if (!current || current.full_name !== claims.data.name || sha256(current.id) !== claims.data.ownerRef) throw new HttpError(400, 'Proof no longer matches the active owner');
+    res.setHeader('Cache-Control', 'no-store').json({
+      verified: true, owner: claims.data.name, role: claims.data.role,
+      issuedAt: new Date(claims.data.iat * 1000).toISOString(),
+      expiresAt: new Date(claims.data.exp * 1000).toISOString(),
+    });
   }));
 
   // ================= ME =================
