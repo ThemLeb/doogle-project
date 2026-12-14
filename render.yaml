@@ -19,6 +19,12 @@ projects:
                   property: connectionString
               - key: DOOGLE_API_DB_PASSWORD
                 generateValue: true
+              - key: DOOGLE_SYSTEM_DB_PASSWORD
+                generateValue: true
+              - key: APPLY_STAGING_MIGRATIONS
+                value: "false"
+              - key: MFA_ENCRYPTION_KEY
+                sync: false
               - key: OTP_SECRET
                 generateValue: true
               - key: ALLOWED_ORIGIN

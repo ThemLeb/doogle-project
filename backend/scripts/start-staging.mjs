@@ -9,9 +9,11 @@ if (process.env.NODE_ENV === 'production') {
 
 const adminUrl = process.env.DATABASE_ADMIN_URL;
 const apiPassword = process.env.DOOGLE_API_DB_PASSWORD;
-if (!adminUrl || !apiPassword || apiPassword.length < 32) {
-  throw new Error('Set DATABASE_ADMIN_URL and a 32+ character DOOGLE_API_DB_PASSWORD in the staging environment.');
+const systemPassword = process.env.DOOGLE_SYSTEM_DB_PASSWORD;
+if (!adminUrl || !apiPassword || apiPassword.length < 32 || !systemPassword || systemPassword.length < 32) {
+  throw new Error('Set DATABASE_ADMIN_URL and separate 32+ character API and system database passwords in the staging secret store.');
 }
+const applyMigrations = process.env.APPLY_STAGING_MIGRATIONS === 'true';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(scriptDir, '..', '..');
@@ -21,31 +23,45 @@ const client = new pg.Client({ connectionString: adminUrl });
 
 try {
   await client.connect();
-  await client.query("SELECT pg_advisory_lock(hashtext('doogle-staging-migrations'))");
-  await client.query(`CREATE TABLE IF NOT EXISTS public.doogle_schema_migrations (
-    filename text PRIMARY KEY,
-    applied_at timestamptz NOT NULL DEFAULT now()
-  )`);
-
   const files = [
     ...(await readdir(migrationDir)).filter((name) => name.endsWith('.sql')).map((name) => join(migrationDir, name)),
     ...(await readdir(seedDir)).filter((name) => name.endsWith('.sql')).map((name) => join(seedDir, name)),
   ].sort((a, b) => a.localeCompare(b));
 
-  for (const file of files) {
-    const filename = file.slice(projectRoot.length + 1).replaceAll('\\', '/');
-    const applied = await client.query('SELECT 1 FROM public.doogle_schema_migrations WHERE filename = $1', [filename]);
-    if (applied.rowCount) continue;
+  const registry = await client.query("SELECT to_regclass('public.doogle_schema_migrations') IS NOT NULL AS exists");
+  let registryExists = registry.rows[0].exists;
+  if (!registryExists && !applyMigrations) throw new Error('Staging schema is not initialized. Stop here and review the exact pending migration set before an operator authorizes it.');
+  let applied = new Set(registryExists ? (await client.query('SELECT filename FROM public.doogle_schema_migrations')).rows.map((r) => r.filename) : []);
+  let pending = files.filter((file) => !applied.has(file.slice(projectRoot.length + 1).replaceAll('\\', '/')));
+  if (pending.length && !applyMigrations) {
+    throw new Error(`Staging migrations are not auto-applied. Explicit operator approval is required for: ${pending.map((f) => f.slice(projectRoot.length + 1).replaceAll('\\', '/')).join(', ')}`);
+  }
 
-    const sql = (await readFile(file, 'utf8')).replace(/^\s*\\set[^\n]*\n/gm, '');
-    await client.query('BEGIN');
+  if (pending.length) {
+    await client.query("SELECT pg_advisory_lock(hashtext('doogle-staging-migrations'))");
     try {
-      await client.query(sql);
-      await client.query('INSERT INTO public.doogle_schema_migrations (filename) VALUES ($1)', [filename]);
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      registryExists = (await client.query("SELECT to_regclass('public.doogle_schema_migrations') IS NOT NULL AS exists")).rows[0].exists;
+      if (!registryExists) await client.query(`CREATE TABLE public.doogle_schema_migrations (
+        filename text PRIMARY KEY,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      )`);
+      applied = new Set((await client.query('SELECT filename FROM public.doogle_schema_migrations')).rows.map((r) => r.filename));
+      pending = files.filter((file) => !applied.has(file.slice(projectRoot.length + 1).replaceAll('\\', '/')));
+      for (const file of pending) {
+        const filename = file.slice(projectRoot.length + 1).replaceAll('\\', '/');
+        const sql = (await readFile(file, 'utf8')).replace(/^\s*\\set[^\n]*\n/gm, '').replace(/^(?:BEGIN|COMMIT)\s*;\s*$/gim, '');
+        await client.query('BEGIN');
+        try {
+          await client.query(sql);
+          await client.query('INSERT INTO public.doogle_schema_migrations (filename) VALUES ($1)', [filename]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+      }
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(hashtext('doogle-staging-migrations'))");
     }
   }
 
@@ -67,6 +83,16 @@ try {
     throw new Error('doogle_api must not have superuser, createdb, createrole or bypassrls privileges');
   }
   await client.query('GRANT doogle_app TO doogle_api');
+  const systemRole = await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'doogle_system_api'");
+  const systemPasswordLiteral = (await client.query('SELECT quote_literal($1) AS value', [systemPassword])).rows[0].value;
+  if (systemRole.rowCount) await client.query(`ALTER ROLE doogle_system_api LOGIN PASSWORD ${systemPasswordLiteral}`);
+  else await client.query(`CREATE ROLE doogle_system_api LOGIN PASSWORD ${systemPasswordLiteral} IN ROLE doogle_system`);
+  await client.query('GRANT doogle_system TO doogle_system_api');
+  const systemFlags = (await client.query("SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname='doogle_system_api'")).rows[0];
+  const membership = (await client.query("SELECT pg_has_role('doogle_api','doogle_system','member') AS api_is_system")).rows[0];
+  if (!systemFlags || systemFlags.rolsuper || systemFlags.rolcreatedb || systemFlags.rolcreaterole || systemFlags.rolbypassrls || membership.api_is_system) {
+    throw new Error('Database identity roles must be non-superuser/non-owner/non-BYPASSRLS; doogle_api must not be a doogle_system member.');
+  }
   await client.query("SELECT pg_advisory_unlock(hashtext('doogle-staging-migrations'))");
 } finally {
   await client.end();
@@ -76,8 +102,14 @@ const apiUrl = new URL(adminUrl);
 apiUrl.username = 'doogle_api';
 apiUrl.password = apiPassword;
 process.env.DATABASE_URL = apiUrl.toString();
+const systemUrl = new URL(adminUrl);
+systemUrl.username = 'doogle_system_api';
+systemUrl.password = systemPassword;
+process.env.SYSTEM_DATABASE_URL = systemUrl.toString();
 delete process.env.DATABASE_ADMIN_URL;
 delete process.env.DOOGLE_API_DB_PASSWORD;
+delete process.env.DOOGLE_SYSTEM_DB_PASSWORD;
+delete process.env.APPLY_STAGING_MIGRATIONS;
 console.log('Staging schema is ready; starting the API with the restricted doogle_api role.');
 await import('../dist/server.js');
 

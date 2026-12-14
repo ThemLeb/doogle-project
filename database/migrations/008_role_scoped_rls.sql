@@ -3,12 +3,26 @@ BEGIN;
 
 -- Role-scoped PostgreSQL row-level security for Doogle.
 -- Run as the schema owner after 004_security.sql. The API must not connect as
--- the schema/table owner. app.user_id / app.is_system remain transaction-local.
--- SECURITY HOLD: this migration is not approved to apply yet. The current API
--- uses a shared doogle_app-capable connection and sets app.is_system via
--- set_config; any code running under that login can set the same custom GUC.
--- Harden system transactions with a separate, non-assumable DB identity and
--- complete admin MFA/provisioning before applying this migration in staging.
+-- the schema/table owner. app.is_system is only honored when SESSION_USER is a
+-- member of doogle_system; the custom setting alone never grants system access.
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'doogle_system') THEN
+    CREATE ROLE doogle_system NOLOGIN;
+  END IF;
+END $$;
+ALTER ROLE doogle_system NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOLOGIN;
+GRANT doogle_app TO doogle_system;
+
+CREATE OR REPLACE FUNCTION public.app_is_system()
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT COALESCE(current_setting('app.is_system', true), 'off') = 'on'
+     AND COALESCE(pg_catalog.pg_has_role(session_user, 'doogle_system', 'member'), false)
+$$;
+CREATE OR REPLACE FUNCTION public.app_is_staff()
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT public.has_admin_role(public.app_user_id(), enum_range(NULL::public.admin_role))
+$$;
 
 CREATE OR REPLACE FUNCTION public.app_has_any_role(required_roles text[])
 RETURNS boolean
@@ -35,6 +49,15 @@ CREATE POLICY user_roles_system_select ON public.user_roles
   FOR SELECT USING (public.app_is_system());
 GRANT SELECT ON public.user_roles TO doogle_app;
 REVOKE INSERT, UPDATE, DELETE ON public.user_roles FROM doogle_app;
+
+-- Account creation, authentication counters, and MFA metadata are only changed
+-- through the separately authenticated system connection. Staff status changes
+-- are performed by staff-authorized backend code using that same connection.
+REVOKE INSERT, UPDATE ON public.users FROM doogle_app;
+GRANT INSERT ON public.users TO doogle_system;
+GRANT UPDATE (email_verified_at, mobile_verified_at, status, failed_login_count,
+  locked_until, last_login_at, password_hash)
+  ON public.users TO doogle_system;
 
 -- Users: support/security/verification staff can see the limited user list used
 -- by the existing admin endpoint. Only security admins and super admins may

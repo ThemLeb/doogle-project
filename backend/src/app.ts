@@ -8,13 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type pg from 'pg';
 import type { Config } from './config.js';
-import { tx, type Ctx } from './db.js';
+import { systemTx, tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
 import { fakeVerify, hashPassword, newOtp, newToken, otpHash, passwordOk, safeEqual, sha256, verifyPassword } from './security.js';
+import { decryptTotpSecret, encryptTotpSecret, newRecoveryCodes, newTotpSecret, recoveryCodeHash, verifyTotp } from './mfa.js';
 import { registerIdentityRoutes } from './identity.js';
 
-export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
-type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[] };
+export type Deps = { pool: pg.Pool; systemPool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
+type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[]; mfaVerified: boolean; email: string };
 type Req = Request & { user?: User };
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const h = (fn: (req: Req, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => { fn(req as Req, res).catch(next); };
@@ -26,7 +27,7 @@ const channelEnum = z.enum(['email', 'mobile']);
 const password = z.string().max(128).refine(passwordOk, 'Password needs 10+ characters with upper case, lower case and a number');
 
 export function createApp(d: Deps) {
-  const { pool, config, notifier } = d;
+  const { pool, systemPool, config, notifier } = d;
   const app = express();
   app.disable('x-powered-by');
   if (config.TRUST_PROXY_HOPS > 0) app.set('trust proxy', config.TRUST_PROXY_HOPS);
@@ -55,11 +56,12 @@ export function createApp(d: Deps) {
     try {
       const tok = req.cookies?.doogle_session as string | undefined;
       if (tok) {
-        const r = await tx(pool, { system: true }, (c) => c.query(
-          `SELECT u.id, u.account_type, ARRAY(SELECT role::text FROM user_roles WHERE user_id = u.id) AS roles
+        const r = await systemTx(systemPool, {}, (c) => c.query(
+          `SELECT u.id, u.email, u.account_type, s.mfa_verified_at IS NOT NULL AS mfa_verified,
+             ARRAY(SELECT role::text FROM user_roles WHERE user_id = u.id) AS roles
            FROM user_sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.status = 'active' AND u.deleted_at IS NULL`, [sha256(tok)]));
-        if (r.rows[0]) req.user = { id: r.rows[0].id, accountType: r.rows[0].account_type, roles: r.rows[0].roles };
+        if (r.rows[0]) req.user = { id: r.rows[0].id, email: r.rows[0].email, accountType: r.rows[0].account_type, roles: r.rows[0].roles, mfaVerified: r.rows[0].mfa_verified };
       }
       next();
     } catch (e) { next(e); }
@@ -86,10 +88,10 @@ export function createApp(d: Deps) {
     return true;
   }
   async function runMatching(jobId: string) {
-    try { await tx(pool, { system: true }, async (c) => { await c.query('SELECT match_job($1)', [jobId]); await c.query('SELECT queue_match_notifications($1)', [jobId]); }); }
+    try { await systemTx(systemPool, {}, async (c) => { await c.query('SELECT match_job($1)', [jobId]); await c.query('SELECT queue_match_notifications($1)', [jobId]); }); }
     catch (e) { console.error('matching failed', jobId, e); }
   }
-  const notify = (userId: string, type: string, title: string, body?: string, data?: Record<string, unknown>) => tx(pool, { system: true }, (c) =>
+  const notify = (userId: string, type: string, title: string, body?: string, data?: Record<string, unknown>) => systemTx(systemPool, {}, (c) =>
     c.query(`INSERT INTO notifications(user_id, type, channel, title, body, data) VALUES ($1,$2::notif_type,'in_app',$3,$4,COALESCE($5::jsonb,'{}'::jsonb))`, [userId, type, title, body ?? null, data ? JSON.stringify(data) : null]));
 
   // ================= AUTH =================
@@ -108,7 +110,7 @@ export function createApp(d: Deps) {
     const pw = await hashPassword(b.password);
     let codes: { email: string; mobile: string };
     try {
-      codes = await tx(pool, { system: true }, async (c) => {
+      codes = await systemTx(systemPool, {}, async (c) => {
         const u = await c.query(`INSERT INTO users(email, mobile, password_hash, account_type, adult_confirmed_at) VALUES ($1,$2,$3,$4,now()) RETURNING id`, [b.email, b.mobile, pw, b.accountType]);
         const id = u.rows[0].id as string;
         await c.query(`INSERT INTO user_profiles(user_id, full_name, province_id, lat, lng, poster_kind) VALUES ($1,$2,$3,$4,$5,$6)`,
@@ -125,7 +127,7 @@ export function createApp(d: Deps) {
   }));
   auth_.post('/verify', h(async (req, res) => {
     const b = z.object({ email, channel: channelEnum, code: z.string().regex(/^\d{6}$/) }).parse(req.body);
-    const out = await tx(pool, { system: true }, async (c) => {
+    const out = await systemTx(systemPool, {}, async (c) => {
       const u = await c.query('SELECT id FROM users WHERE email=$1 AND deleted_at IS NULL', [b.email]);
       if (!u.rows[0]) return { ok: false, active: false };
       const id = u.rows[0].id as string;
@@ -140,7 +142,7 @@ export function createApp(d: Deps) {
   }));
   auth_.post('/resend', h(async (req, res) => {
     const b = z.object({ email, channel: channelEnum }).parse(req.body);
-    const sent = await tx(pool, { system: true }, async (c) => {
+    const sent = await systemTx(systemPool, {}, async (c) => {
       const u = await c.query('SELECT id, mobile, email_verified_at, mobile_verified_at FROM users WHERE email=$1 AND deleted_at IS NULL', [b.email]);
       const row = u.rows[0];
       if (!row || (b.channel === 'email' ? row.email_verified_at : row.mobile_verified_at)) return null;
@@ -152,47 +154,113 @@ export function createApp(d: Deps) {
     res.status(202).json({ message: 'If an unverified account exists, a new code has been sent.' });
   }));
   auth_.post('/login', h(async (req, res) => {
-    const b = z.object({ email, password: z.string().max(128), captchaToken: z.string().optional() }).parse(req.body);
+    const b = z.object({ email, password: z.string().max(128), totpCode: z.string().optional(), recoveryCode: z.string().optional(), captchaToken: z.string().optional() })
+      .refine((v) => !(v.totpCode && v.recoveryCode), { message: 'Use one second factor' }).parse(req.body);
     if (!(await d.captcha(b.captchaToken, req.ip))) throw new HttpError(400, 'Bot check failed');
     const generic = new HttpError(401, 'Incorrect email or password');
-    const row = (await tx(pool, { system: true }, (c) => c.query('SELECT id, password_hash, status, failed_login_count, locked_until FROM users WHERE email=$1 AND deleted_at IS NULL', [b.email]))).rows[0];
+    const row = (await systemTx(systemPool, {}, (c) => c.query(`SELECT u.id, u.password_hash, u.status, u.failed_login_count, u.locked_until,
+      u.two_factor_enabled, u.two_factor_secret_enc, u.two_factor_last_step,
+      ARRAY(SELECT role::text FROM user_roles WHERE user_id=u.id) AS roles
+      FROM users u WHERE u.email=$1 AND u.deleted_at IS NULL`, [b.email]))).rows[0];
     if (!row) { await fakeVerify(b.password); throw generic; }
     if (row.locked_until && new Date(row.locked_until) > new Date()) throw new HttpError(429, 'Too many attempts. Try again later.');
     const ok = await verifyPassword(row.password_hash, b.password);
-    if (!ok) {
-      await tx(pool, { system: true }, async (c) => {
+    const recordFailure = async () => {
+      await systemTx(systemPool, {}, async (c) => {
         await c.query(`UPDATE users SET failed_login_count = failed_login_count + 1, locked_until = CASE WHEN failed_login_count + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE locked_until END WHERE id=$1`, [row.id, MAX_FAILS, LOCK_MINUTES]);
         await c.query('INSERT INTO login_events(user_id, ip, user_agent, success) VALUES ($1,$2,$3,false)', [row.id, req.ip ?? null, req.get('user-agent') ?? null]);
       });
+    };
+    if (!ok) {
+      await recordFailure();
       throw generic;
     }
     if (row.status !== 'active') throw new HttpError(403, 'Please verify your email and mobile number first');
+    const isSuperAdmin = (row.roles as string[]).includes('super_admin');
+    let mfaVerified = false, acceptedStep: number | null = null, acceptedRecoveryHash: string | null = null;
+    if (isSuperAdmin) {
+      if (!row.two_factor_enabled || !row.two_factor_secret_enc) { await recordFailure(); throw generic; }
+      if (b.totpCode) {
+        try {
+          const secret = decryptTotpSecret(row.two_factor_secret_enc, config.MFA_ENCRYPTION_KEY);
+          acceptedStep = verifyTotp(secret, b.totpCode, Date.now(), Number(row.two_factor_last_step ?? -1));
+        } catch { acceptedStep = null; }
+      } else if (b.recoveryCode && /^[a-f0-9]{32}$/i.test(b.recoveryCode)) {
+        acceptedRecoveryHash = recoveryCodeHash(b.recoveryCode);
+      }
+      if (acceptedStep === null && acceptedRecoveryHash === null) { await recordFailure(); throw generic; }
+      mfaVerified = true;
+    }
     const token = newToken();
-    const suspicious = await tx(pool, { system: true }, async (c) => {
+    const suspicious = await systemTx(systemPool, {}, async (c) => {
+      if (acceptedStep !== null) {
+        const step = await c.query('UPDATE users SET two_factor_last_step=$2 WHERE id=$1 AND COALESCE(two_factor_last_step,-1)<$2 RETURNING id', [row.id, acceptedStep]);
+        if (!step.rowCount) throw generic;
+      }
+      if (acceptedRecoveryHash) {
+        const used = await c.query(`UPDATE user_mfa_recovery_codes SET consumed_at=now() WHERE user_id=$1 AND code_hash=$2 AND consumed_at IS NULL RETURNING code_hash`, [row.id, acceptedRecoveryHash]);
+        if (!used.rowCount) throw generic;
+      }
       const seen = await c.query(`SELECT count(*) FILTER (WHERE success) AS total, count(*) FILTER (WHERE success AND ip = $2::inet) AS same FROM login_events WHERE user_id=$1`, [row.id, req.ip ?? null]);
       const sus = Number(seen.rows[0].total) > 0 && Number(seen.rows[0].same) === 0;
       await c.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = now() WHERE id=$1', [row.id]);
       await c.query('INSERT INTO login_events(user_id, ip, user_agent, success, suspicious) VALUES ($1,$2,$3,true,$4)', [row.id, req.ip ?? null, req.get('user-agent') ?? null, sus]);
-      await c.query(`INSERT INTO user_sessions(user_id, token_hash, ip, user_agent, expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(days => $5))`, [row.id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      await c.query(`INSERT INTO user_sessions(user_id, token_hash, ip, user_agent, expires_at, mfa_verified_at) VALUES ($1,$2,$3,$4, now() + make_interval(days => $5), CASE WHEN $6 THEN now() END)`, [row.id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS, mfaVerified]);
       if (sus) await c.query(`INSERT INTO notifications(user_id, type, channel, title, body) VALUES ($1,'security_alert','in_app','Sign-in from a new network','If this was not you, reset your password and log out of all devices.')`, [row.id]);
       return sus;
     });
     if (suspicious) await trySend(() => notifier.sendEmail(b.email, 'New Doogle sign-in', 'We noticed a sign-in from a new network. If this was not you, reset your password and log out of all devices.'));
     res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
+  auth_.post('/admin-mfa/setup', h(async (req, res) => {
+    const u = staff(req, ['super_admin']); const secret = newTotpSecret();
+    await systemTx(systemPool, { userId: u.id, role: 'admin' }, (c) => c.query('UPDATE users SET two_factor_pending_secret_enc=$2 WHERE id=$1', [u.id, encryptTotpSecret(secret, config.MFA_ENCRYPTION_KEY)]));
+    const label = encodeURIComponent(`Doogle:${u.email}`);
+    res.json({ secret, otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=Doogle&algorithm=SHA1&digits=6&period=30` });
+  }));
+  auth_.post('/admin-mfa/confirm', h(async (req, res) => {
+    const u = staff(req, ['super_admin']); const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const recoveryCodes = newRecoveryCodes();
+    const out = await systemTx(systemPool, { userId: u.id, role: 'admin' }, async (c) => {
+      const row = (await c.query('SELECT two_factor_pending_secret_enc FROM users WHERE id=$1 FOR UPDATE', [u.id])).rows[0];
+      if (!row?.two_factor_pending_secret_enc) throw new HttpError(409, 'Start authenticator setup first');
+      const secret = decryptTotpSecret(row.two_factor_pending_secret_enc, config.MFA_ENCRYPTION_KEY);
+      const step = verifyTotp(secret, code);
+      if (step === null) throw new HttpError(400, 'Invalid or expired authenticator code');
+      await c.query(`UPDATE users SET two_factor_enabled=true, two_factor_secret_enc=two_factor_pending_secret_enc,
+        two_factor_pending_secret_enc=NULL, two_factor_last_step=$2 WHERE id=$1`, [u.id, step]);
+      await c.query('DELETE FROM user_mfa_recovery_codes WHERE user_id=$1', [u.id]);
+      for (const recoveryCode of recoveryCodes) await c.query('INSERT INTO user_mfa_recovery_codes(user_id,code_hash) VALUES($1,$2)', [u.id, recoveryCodeHash(recoveryCode)]);
+      await c.query('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [u.id]);
+      await c.query(`INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,after_state)
+        VALUES($1::uuid,'super_admin','admin_mfa_enrolled','users',$1::uuid::text,$2::jsonb)`, [u.id, JSON.stringify({ method: 'totp', recoveryCodes: recoveryCodes.length })]);
+      return recoveryCodes;
+    });
+    res.clearCookie('doogle_session', cookieOpts).json({ recoveryCodes: out, message: 'Save these recovery codes securely. They are shown once; sign in again with your new authenticator.' });
+  }));
+  auth_.post('/admin-mfa/recovery-codes', h(async (req, res) => {
+    const u = staff(req, ['super_admin']); const codes = newRecoveryCodes();
+    await systemTx(systemPool, { userId: u.id, role: 'admin' }, async (c) => {
+      await c.query('DELETE FROM user_mfa_recovery_codes WHERE user_id=$1', [u.id]);
+      for (const code of codes) await c.query('INSERT INTO user_mfa_recovery_codes(user_id,code_hash) VALUES($1,$2)', [u.id, recoveryCodeHash(code)]);
+      await c.query(`INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,after_state)
+        VALUES($1::uuid,'super_admin','admin_recovery_codes_rotated','users',$1::uuid::text,$2::jsonb)`, [u.id, JSON.stringify({ recoveryCodes: codes.length })]);
+    });
+    res.json({ recoveryCodes: codes, message: 'Save these recovery codes securely. They are shown once.' });
+  }));
   auth_.post('/logout', h(async (req, res) => {
     const tok = req.cookies?.doogle_session as string | undefined;
-    if (tok) await tx(pool, { system: true }, (c) => c.query('UPDATE user_sessions SET revoked_at = now() WHERE token_hash=$1', [sha256(tok)]));
+    if (tok) await systemTx(systemPool, {}, (c) => c.query('UPDATE user_sessions SET revoked_at = now() WHERE token_hash=$1', [sha256(tok)]));
     res.clearCookie('doogle_session', cookieOpts).json({ ok: true });
   }));
   auth_.post('/logout-all', h(async (req, res) => {
     const u = auth(req);
-    await tx(pool, { system: true }, (c) => c.query('UPDATE user_sessions SET revoked_at = now() WHERE user_id=$1 AND revoked_at IS NULL', [u.id]));
+    await systemTx(systemPool, {}, (c) => c.query('UPDATE user_sessions SET revoked_at = now() WHERE user_id=$1 AND revoked_at IS NULL', [u.id]));
     res.clearCookie('doogle_session', cookieOpts).json({ ok: true });
   }));
   auth_.post('/password-reset/request', h(async (req, res) => {
     const b = z.object({ email }).parse(req.body);
-    const code = await tx(pool, { system: true }, async (c) => {
+    const code = await systemTx(systemPool, {}, async (c) => {
       const u = await c.query(`SELECT id FROM users WHERE email=$1 AND deleted_at IS NULL AND status='active'`, [b.email]);
       return u.rows[0] ? issueOtp(c, u.rows[0].id, 'password_reset') : null;
     });
@@ -202,7 +270,7 @@ export function createApp(d: Deps) {
   auth_.post('/password-reset/confirm', h(async (req, res) => {
     const b = z.object({ email, code: z.string().regex(/^\d{6}$/), newPassword: password }).parse(req.body);
     const pw = await hashPassword(b.newPassword);
-    const ok = await tx(pool, { system: true }, async (c) => {
+    const ok = await systemTx(systemPool, {}, async (c) => {
       const u = await c.query(`SELECT id FROM users WHERE email=$1 AND deleted_at IS NULL AND status='active'`, [b.email]);
       if (!u.rows[0] || !(await checkOtp(c, u.rows[0].id, 'password_reset', b.code))) return false;
       await c.query('UPDATE users SET password_hash=$2, failed_login_count=0, locked_until=NULL WHERE id=$1', [u.rows[0].id, pw]);
@@ -337,7 +405,7 @@ export function createApp(d: Deps) {
     const u = asType(req, 'job_seeker'); const id = z.string().uuid().parse(req.params.id);
     const b = z.object({ intro: z.string().max(1000).optional() }).parse(req.body ?? {});
     const a = await tx(pool, ctxOf(u), async (c) => (await c.query(`INSERT INTO job_applications(job_id, seeker_id, intro) VALUES ($1,$2,$3) RETURNING id, status, match_score AS "matchScore"`, [id, u.id, b.intro ?? null])).rows[0]);
-    await tx(pool, { system: true }, (c) => c.query(`INSERT INTO notifications(user_id, type, channel, title) SELECT poster_id, 'application_received', 'in_app', 'New application: ' || title FROM job_listings WHERE id=$1`, [id]));
+    await systemTx(systemPool, {}, (c) => c.query(`INSERT INTO notifications(user_id, type, channel, title) SELECT poster_id, 'application_received', 'in_app', 'New application: ' || title FROM job_listings WHERE id=$1`, [id]));
     res.status(201).json(a);
   }));
   app.post('/applications/:id/withdraw', h(async (req, res) => {
@@ -348,7 +416,7 @@ export function createApp(d: Deps) {
   }));
 
   // ================= ADMIN =================
-  const staff = (req: Req, roles: string[]) => { const u = auth(req); if (!u.roles.some((r) => roles.includes(r))) throw new HttpError(403, 'Not allowed'); return u; };
+  const staff = (req: Req, roles: string[]) => { const u = auth(req); if (!u.roles.some((r) => roles.includes(r))) throw new HttpError(403, 'Not allowed'); if (u.roles.includes('super_admin') && !u.mfaVerified) throw new HttpError(403, 'A second-factor verified session is required'); return u; };
   app.get('/admin/review-queue', h(async (req, res) => {
     const u = staff(req, ['content_moderator', 'super_admin']);
     res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT id, title, risk_score AS "riskScore", risk_flags AS "riskFlags", created_at AS "createdAt" FROM job_listings WHERE status='pending_review' AND deleted_at IS NULL ORDER BY risk_score DESC, created_at LIMIT 100`))).rows);
@@ -367,7 +435,7 @@ export function createApp(d: Deps) {
   const messageLimiter = burst(30, 60_000, 'Too many messages. Slow down.');
   const reportLimiter = burst(10, 60 * 60_000, 'Too many reports. Try again later.');
   const supportLimiter = burst(5, 60 * 60_000, 'Too many support requests. Try again later.');
-  const auditStaff = (u: User, req: Req, action: string, entityType: string, entityId?: string, after?: unknown) => tx(pool, { system: true }, (c) => c.query(
+  const auditStaff = (u: User, req: Req, action: string, entityType: string, entityId?: string, after?: unknown) => systemTx(systemPool, {}, (c) => c.query(
     `INSERT INTO audit_logs(actor_id, actor_role, action, entity_type, entity_id, ip, user_agent, after_state) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [u.id, u.roles.join(','), action, entityType, entityId ?? null, req.ip ?? null, req.get('user-agent') ?? null, after === undefined ? null : JSON.stringify(after)]));
 
@@ -487,8 +555,10 @@ export function createApp(d: Deps) {
     const b = z.object({ subject: z.string().trim().min(3).max(150), body: z.string().trim().min(10).max(4000), contactEmail: email.optional() }).parse(req.body);
     if (!req.user && !b.contactEmail) throw new HttpError(400, 'Please give an email address so we can reply');
     const reference = randomUUID();   // generated here: anonymous callers cannot SELECT the row back (row-level security), so no RETURNING
-    await tx(pool, req.user ? ctxOf(req.user) : { system: true }, (c) => c.query(`INSERT INTO support_tickets(id, user_id, contact_email, subject, body) VALUES ($1,$2,$3,$4,$5)`,
-      [reference, req.user?.id ?? null, req.user ? null : b.contactEmail, b.subject, b.body]));
+    const insertTicket = (c: pg.PoolClient) => c.query(`INSERT INTO support_tickets(id, user_id, contact_email, subject, body) VALUES ($1,$2,$3,$4,$5)`,
+      [reference, req.user?.id ?? null, req.user ? null : b.contactEmail, b.subject, b.body]);
+    if (req.user) await tx(pool, ctxOf(req.user), insertTicket);
+    else await systemTx(systemPool, {}, insertTicket);
     res.status(201).json({ reference, message: 'We have your request and will reply by email.' });
   }));
   app.get('/me/support', h(async (req, res) => {
@@ -546,7 +616,7 @@ export function createApp(d: Deps) {
     const u = staff(req, ['super_admin', 'security_admin']); const id = uuid.parse(req.params.id);
     const b = z.object({ status: z.enum(['suspended', 'active']), reason: z.string().trim().min(3).max(500) }).parse(req.body);
     if (id === u.id) throw new HttpError(422, 'You cannot change your own account status');
-    await tx(pool, ctxOf(u), async (c) => {
+    await systemTx(systemPool, { userId: u.id, role: 'admin' }, async (c) => {
       const r = await c.query(`UPDATE users SET status=$2::account_status WHERE id=$1 AND status IN ('active','suspended') AND deleted_at IS NULL
         AND ($2 = 'suspended' OR (email_verified_at IS NOT NULL AND mobile_verified_at IS NOT NULL AND adult_confirmed_at IS NOT NULL)) RETURNING id`, [id, b.status]);
       if (!r.rows[0]) throw new HttpError(404, 'User not found or cannot change status');
@@ -627,7 +697,8 @@ export function createApp(d: Deps) {
   app.get('/health', (_req, res) => void res.json({ ok: true }));
   app.get('/ready', h(async (_req, res) => {
     await pool.query('SELECT 1');
-    res.json({ ok: true, database: 'ready' });
+    await systemTx(systemPool, {}, (c) => c.query('SELECT 1'));
+    res.json({ ok: true, database: 'ready', systemDatabase: 'ready' });
   }));
   app.use((_req, res) => void res.status(404).json({ error: 'Not found' }));
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

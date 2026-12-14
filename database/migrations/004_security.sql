@@ -26,7 +26,9 @@ LEFT JOIN provinces pr ON pr.id = p.province_id LEFT JOIN v_user_verification v 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'doogle_app') THEN CREATE ROLE doogle_app NOLOGIN; END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'doogle_public_reader') THEN CREATE ROLE doogle_public_reader NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'doogle_system') THEN CREATE ROLE doogle_system NOLOGIN; END IF;
 END $$;
+GRANT doogle_app TO doogle_system;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO doogle_app, doogle_public_reader;
