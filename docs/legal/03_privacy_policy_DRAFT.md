@@ -2,7 +2,7 @@
 **DRAFT for attorney review. Not legal advice. Do not publish as is.** Placeholders are in [brackets]; [ATTORNEY] marks open points.
 
 ## 1. Who is responsible
-[Legal name] ("Doogle") is the responsible party under the Protection of Personal Information Act (POPIA). Information Officer: [name], [email]. We are registered with the Information Regulator: [registration reference, once obtained].
+[Legal name] ("Doogle") is the responsible party under the Protection of Personal Information Act (POPIA). Public privacy contact: support@atlastechnologygroup.co.za. Information Officer: [name], [contact]. We are registered with the Information Regulator: [registration reference, once obtained].
 
 ## 2. What we collect
 - Account: full name, email address, mobile number, password (stored only as a one-way hash), account type, your 18+ confirmation, and the dates you accepted our terms and consents.
@@ -27,7 +27,7 @@ Identity documents are deleted about 7 days after a verification decision. [ATTO
 We protect your information with encryption in transit, hashed passwords, access controls, activity logging, malware scanning of uploads, and regular backups. If a security compromise affects your information we will tell you and the Information Regulator as the law requires.
 
 ## 8. Your rights
-You may ask to see your information, correct it, delete it, object to certain uses, or withdraw consent. Contact [privacy email]. If you are unhappy, you may complain to the Information Regulator of South Africa (inforegulator.org.za).
+You may ask to see your information, correct it, delete it, object to certain uses, or withdraw consent. Contact support@atlastechnologygroup.co.za. If you are unhappy, you may complain to the Information Regulator of South Africa (inforegulator.org.za).
 
 ## 9. Children
 Doogle is for adults (18+). We do not knowingly collect information from children and will delete it if we find it.

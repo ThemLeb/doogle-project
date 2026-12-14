@@ -4,6 +4,11 @@ BEGIN;
 -- Role-scoped PostgreSQL row-level security for Doogle.
 -- Run as the schema owner after 004_security.sql. The API must not connect as
 -- the schema/table owner. app.user_id / app.is_system remain transaction-local.
+-- SECURITY HOLD: this migration is not approved to apply yet. The current API
+-- uses a shared doogle_app-capable connection and sets app.is_system via
+-- set_config; any code running under that login can set the same custom GUC.
+-- Harden system transactions with a separate, non-assumable DB identity and
+-- complete admin MFA/provisioning before applying this migration in staging.
 
 CREATE OR REPLACE FUNCTION public.app_has_any_role(required_roles text[])
 RETURNS boolean

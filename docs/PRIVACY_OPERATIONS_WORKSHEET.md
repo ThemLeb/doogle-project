@@ -6,7 +6,7 @@ This is an internal checklist, not a published privacy notice or legal opinion. 
 
 - Doogle entity/legal name: **[complete]**
 - Information Officer and deputy: **[appoint, register, add contact route]**
-- Privacy request contact email and postal address: **[complete and monitor]**
+- Privacy request contact email: **support@atlastechnologygroup.co.za**; establish monitoring and complete the postal address before launch.
 - Support response target and escalation owner: **[set]**
 - Regulator / PAIA links and current manuals: **[verify and link]**
 

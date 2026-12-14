@@ -2,7 +2,7 @@
 **DRAFT for attorney review. Not legal advice. Do not publish as is.** Items in [brackets] are placeholders; [ATTORNEY] marks open legal points.
 
 ## 1. Who we are
-Doogle is operated by [legal name], registration number [number], of [address] ("Doogle", "we"). Contact: [email]. Information Officer: [name, contact]. [ATTORNEY: state any employment-agency registration number here once the position is confirmed.]
+Doogle is operated by [legal name], registration number [number], of [address] ("Doogle", "we"). Public contact: support@atlastechnologygroup.co.za. Information Officer: [name, contact]. [ATTORNEY: state any employment-agency registration number here once the position is confirmed.]
 
 ## 2. What Doogle does, and does not do
 Doogle is an online platform that helps people who need tasks done ("Posters") and people looking for work ("Job Seekers") find each other. Doogle is not the employer of any Job Seeker, does not set the terms of any job, does not pay or collect wages and is not a party to any agreement between a Poster and a Job Seeker. We do not guarantee that any job will be found, filled, completed or paid.
@@ -47,4 +47,4 @@ How we handle personal information is explained in the Privacy Policy.
 We may update these terms and will tell you about important changes. You may close your account at any time. We may suspend or close accounts that break these terms.
 
 ## 16. Law and disputes
-South African law applies. [ATTORNEY: dispute resolution and jurisdiction.] Contact us first at [email].
+South African law applies. [ATTORNEY: dispute resolution and jurisdiction.] Contact us first at support@atlastechnologygroup.co.za.

@@ -20,6 +20,7 @@ This is a deployment preparation guide. A real deployment is not configured by t
 8. Add external uptime monitoring for `/health` and database readiness monitoring for `/ready`; alert on errors, disk/connection pressure, queue backlog, failed delivery, and report backlog. `/health` is liveness only; `/ready` performs `SELECT 1`.
 9. Use a shared rate-limit store if running multiple API instances. Configure process supervision, log rotation, dependency/security update review, incident contacts, and a rollback procedure.
 10. Run account creation, email/SMS verification, sign-in, password reset, posting, applying, acceptance, messaging, notification, report, export, and support flows against staging with real-like test providers. Confirm accessibility and mobile layouts.
+11. Use `support@atlastechnologygroup.co.za` as Doogle's public contact address. Admin login and recovery must use Themba's personal address `lebesethemba@yahoo.com`; do not use the shared support mailbox for either purpose. No staff/super-admin account should be provisioned until a secure MFA enrollment, recovery, and admin provisioning flow exists.
 
 ## Explicit launch blockers in this source tree
 
@@ -30,3 +31,4 @@ This is a deployment preparation guide. A real deployment is not configured by t
 - Emergency reports do not page staff; reports and support tickets need staffed queues and response targets.
 - Draft Terms and Privacy Policy contain placeholders and require the business owner to complete names/contacts/data flows and obtain the requested professional review before publication.
 - Worker-law applicability, pay, and listing safeguards must be confirmed for Doogle's actual operating model. The app provides a disclosure reminder only; it does not calculate or guarantee legal wage compliance.
+- Migration `008_role_scoped_rls.sql` is on security hold. `app.is_system` is currently a caller-writable PostgreSQL setting on the shared application connection, and the backend has no implemented MFA login/provisioning flow. Do not apply migrations or grant `super_admin` until system DB access is separated and the admin MFA/recovery flow is reviewed.
