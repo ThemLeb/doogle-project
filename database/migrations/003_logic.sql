@@ -1,10 +1,20 @@
 \set ON_ERROR_STOP on
 -- ---------- Session helpers (set per request by the API with set_config(..., true)) ----------
 CREATE FUNCTION app_user_id() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULLIF(current_setting('app.user_id', true), '')::uuid $$;
-CREATE FUNCTION app_is_staff() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT COALESCE(current_setting('app.is_staff', true), 'off') = 'on' $$;
-CREATE FUNCTION app_is_system() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT COALESCE(current_setting('app.is_system', true), 'off') = 'on' $$;
-CREATE FUNCTION has_admin_role(p_user uuid, p_roles admin_role[]) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-  SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = p_user AND role = ANY (p_roles)) $$;
+-- Session flags are hints only. Staff is derived from the protected role table;
+-- system access requires both the explicit transaction flag and membership in
+-- the separately provisioned doogle_system database role.
+CREATE FUNCTION has_admin_role(p_user uuid, p_roles admin_role[]) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = p_user AND role = ANY (p_roles))
+$$;
+CREATE FUNCTION app_is_staff() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT public.has_admin_role(public.app_user_id(), enum_range(NULL::public.admin_role))
+$$;
+CREATE FUNCTION app_is_system() RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT COALESCE(current_setting('app.is_system', true), 'off') = 'on'
+     AND COALESCE(pg_catalog.pg_has_role(session_user, 'doogle_system', 'member'), false)
+$$;
 
 -- ---------- Generic triggers ----------
 CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END $$;

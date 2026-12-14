@@ -56,7 +56,7 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
   // ---- identity verification (the user's side) ----
   app.get('/me/identity', h(async (req: any, res: any) => {
     const u = auth(req);
-    const r: any = await tx(pool, { system: true }, (c: any) => c.query(
+    const r: any = await tx(pool, ctxOf(u), (c: any) => c.query(
       `SELECT state, id_type AS "idType", CASE WHEN state = 'rejected' THEN note END AS note,
               created_at AS "submittedAt", reviewed_at AS "reviewedAt", expires_at AS "expiresAt"
        FROM verification_records WHERE user_id=$1 AND kind='identity' ORDER BY created_at DESC LIMIT 1`, [u.id]));
@@ -66,7 +66,7 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
   app.post('/me/identity', h(async (req: any, res: any) => {
     const u = auth(req);
     const b = z.object({ idType: z.enum(ID_TYPES), consent: z.literal(true) }).parse(req.body);
-    await tx(pool, { system: true }, async (c: any) => {
+    await tx(pool, ctxOf(u), async (c: any) => {
       const open = await c.query(
         `SELECT 1 FROM verification_records WHERE user_id=$1 AND kind='identity'
            AND (state='pending' OR (state='approved' AND (expires_at IS NULL OR expires_at > now()))) LIMIT 1`, [u.id]);

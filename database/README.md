@@ -6,8 +6,10 @@ A relational schema for the Doogle platform, built from sections 8, 12, 15, 18 a
     createdb doogle   # PostgreSQL 15 or newer
     DATABASE_URL=postgres://postgres@localhost/doogle ./migrate.sh --with-tests   # run tests on an empty DB only
 
-Files: `migrations/001_schema.sql` tables and enums, `005_compliance.sql` adult confirmation, ID-document deletion, retention settings, placement register, `002_marketplace.sql` jobs, matching, messaging, ads, compliance,
+Files: `migrations/001_schema.sql` tables and enums, `002_marketplace.sql` jobs, matching, messaging, ads and compliance,
 `003_logic.sql` triggers, fraud scoring and matching engine, `004_security.sql` views, roles and row-level security,
+`005_compliance.sql` adult confirmation and retention, `006_identity_profile.sql`, `007_portfolio_link.sql`,
+`008_role_scoped_rls.sql` least-privilege role policies, and `009_admin_mfa_provisioning.sql` TOTP and audited initial admin provisioning,
 `seeds/001_reference_data.sql` provinces, the 17 categories, starter skills and the 35/25/15/15/10 matching weights.
 
 ## What it already does (and is tested)
@@ -32,13 +34,14 @@ The integration test helper is `backend/tests/setup_test_db.sh`. It creates a un
 - `compliance_registrations` starts as not_registered for the agency registration and the POPIA Information Officer; `v_launch_blockers` lists what is still open.
 
 ## How the API must connect
-Connect as a login role that is a member of `doogle_app` (not the table owner, or RLS is bypassed). In each transaction run:
-`SELECT set_config('app.user_id','<uuid>',true)`; for admin users also `set_config('app.is_staff','on',true)` and `app.actor_role`;
-for system workers (registration, notification sender) `set_config('app.is_system','on',true)`.
+The API uses two distinct logins. `DATABASE_URL` must be a non-owner, non-superuser login with membership in `doogle_app`; `SYSTEM_DATABASE_URL` must be a separate non-owner, non-superuser login with membership in `doogle_system` (which inherits the application table grants). The API checks the system login with `pg_has_role(session_user, 'doogle_system', 'member')` before every system transaction. `app.is_system` is only a transaction marker; setting it from the ordinary API login does not grant system access. Never share the two credentials.
+
+User and staff transaction context still includes `app.user_id`; `app.is_staff` is not trusted as an authorization source. Admin routes verify database-backed roles and require an MFA-verified session for `super_admin`. The app runtime cannot insert/update/delete `user_roles`, create users, change MFA state, or call the provisioning function.
 After a listing becomes published, a worker should call `match_job()` then `queue_match_notifications()`; call `expire_old_listings()` on a schedule.
 
 ## NOT done yet (needs building or your decisions)
-- The backend API and the real login flow (password hashing with argon2id, sessions, rate limiting, CAPTCHA, 2FA) and wiring the designs to it.
+- Recovery email delivery and provider operations. Super-admin TOTP and single-use recovery codes are implemented; staging must be separately configured and verified before use. Losing both the authenticator and all recovery codes requires an operator-reviewed recovery process; password reset alone cannot bypass MFA.
+- Initial `super_admin` must be provisioned only by the offline `npm run provision:super-admin` command after migration 009 and a verified active account exists. It accepts only `lebesethemba@yahoo.com`; never use the shared support inbox. Do not run that command against staging without explicit owner approval.
 - Providers and credentials: email, SMS/OTP, WhatsApp Business, identity verification, malware scanning, object storage for documents, hosting.
 - Places data: only the 9 provinces are seeded. Municipalities, cities, towns and suburbs still need a data source.
 - Data-retention periods and deletion jobs (POPIA), and a legal review, including whether Doogle must register as a private employment agency.

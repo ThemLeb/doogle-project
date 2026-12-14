@@ -5,8 +5,8 @@ The current Next.js website and API run in separate terminals so they do not com
 ## One-time setup
 
 1. Install Node.js 20+ and PostgreSQL 15+.
-2. Create the PostgreSQL database, apply the SQL migrations in `database/`, and create the API login role described in `backend/db/dev_roles.sql`.
-3. Copy `backend/.env.example` to `backend/.env`. Set `DATABASE_URL` to your database, and set `OTP_SECRET` to the output of `openssl rand -hex 32`. Keep any real provider credentials private.
+2. Create a disposable local PostgreSQL database and apply the SQL migrations in `database/` there only. Create the separate API and system login roles described in `backend/db/dev_roles.sql`; use different random passwords. Do not use this setup procedure against staging or production.
+3. Copy `backend/.env.example` to `backend/.env`. Set `DATABASE_URL` and `SYSTEM_DATABASE_URL` to their respective roles; generate `OTP_SECRET` and `MFA_ENCRYPTION_KEY` with `openssl rand -hex 32`. Keep all real provider and database credentials private.
 4. Copy `web/.env.example` to `web/.env.local`.
 
 ## Start the app

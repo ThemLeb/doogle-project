@@ -5,15 +5,18 @@ import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { makePool } from '../src/db.js';
+import { makePool, systemTx } from '../src/db.js';
 import { hashPassword } from '../src/security.js';
 import { MemoryNotifier, allowAllCaptcha } from '../src/providers.js';
+import { encryptTotpSecret, newRecoveryCodes, newTotpSecret, recoveryCodeHash, totpAt } from '../src/mfa.js';
 
 const ORIGIN = 'http://localhost:3000';
-const env = { NODE_ENV: 'test', DATABASE_URL: process.env.TEST_DATABASE_URL!, OTP_SECRET: 'x'.repeat(40), AUTH_RATE_MAX: '1000', ALLOWED_ORIGIN: ORIGIN } as NodeJS.ProcessEnv;
+const env = { NODE_ENV: 'test', DATABASE_URL: process.env.TEST_DATABASE_URL!, SYSTEM_DATABASE_URL: process.env.TEST_SYSTEM_DATABASE_URL!, MFA_ENCRYPTION_KEY: 'ab'.repeat(32), OTP_SECRET: 'x'.repeat(40), AUTH_RATE_MAX: '1000', ALLOWED_ORIGIN: ORIGIN } as NodeJS.ProcessEnv;
 const notifier = new MemoryNotifier();
 const pool = makePool(env.DATABASE_URL!);
+const systemPool = makePool(env.SYSTEM_DATABASE_URL!);
 const admin = new pg.Pool({ connectionString: process.env.TEST_ADMIN_DATABASE_URL });
+const provisioner = new pg.Pool({ connectionString: process.env.TEST_PROVISIONING_DATABASE_URL });
 let server: Server, base = '', limited: Server, limitedBase = '';
 const rnd = String(Date.now()).slice(-7);
 
@@ -31,18 +34,21 @@ function client(b = () => base) {
 }
 const codeFor = (to: string, channel: 'email' | 'sms') => [...notifier.outbox].reverse().find((m) => m.to === to && m.channel === channel)!.text.match(/\b\d{6}\b/)![0];
 const ids = { category: 0, lawn: 0, garden: 0 };
+const superAdminEmail = 'lebesethemba@yahoo.com';
+let adminTotpSecret = '';
+let adminRecoveryCodes: string[] = [];
 
 before(async () => {
   const cfg = loadConfig(env);
-  server = createApp({ pool, config: cfg, notifier, captcha: allowAllCaptcha }).listen(0);
+  server = createApp({ pool, systemPool, config: cfg, notifier, captcha: allowAllCaptcha }).listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  limited = createApp({ pool, config: loadConfig({ ...env, AUTH_RATE_MAX: '3' }), notifier, captcha: allowAllCaptcha }).listen(0);
+  limited = createApp({ pool, systemPool, config: loadConfig({ ...env, AUTH_RATE_MAX: '3' }), notifier, captcha: allowAllCaptcha }).listen(0);
   limitedBase = `http://127.0.0.1:${(limited.address() as AddressInfo).port}`;
   ids.category = (await admin.query(`SELECT id FROM job_categories WHERE slug='gardening'`)).rows[0].id;
   ids.lawn = (await admin.query(`SELECT id FROM skills WHERE name='Lawn mowing'`)).rows[0].id;
   ids.garden = (await admin.query(`SELECT id FROM skills WHERE name='Garden maintenance'`)).rows[0].id;
 });
-after(async () => { server.close(); limited.close(); await pool.end(); await admin.end(); });
+after(async () => { server.close(); limited.close(); await pool.end(); await systemPool.end(); await admin.end(); await provisioner.end(); });
 
 const seekerEmail = `seeker${rnd}@test.local`, seekerMobile = `+2782${rnd}`, posterEmail = `poster${rnd}@test.local`, posterMobile = `+2783${rnd}`;
 const seeker = client(), poster = client(), mod = client(), anon = client();
@@ -189,7 +195,7 @@ test('cross-site requests are refused and auth endpoints are rate limited', asyn
 });
 test('registration still succeeds and reports deliveryFailed when SMS or email sending breaks', async () => {
   const broken = { sendEmail: async () => { throw new Error('provider down'); }, sendSms: async () => { throw new Error('provider down'); } };
-  const s = createApp({ pool, config: loadConfig(env), notifier: broken, captcha: allowAllCaptcha }).listen(0);
+  const s = createApp({ pool, systemPool, config: loadConfig(env), notifier: broken, captcha: allowAllCaptcha }).listen(0);
   try {
     const r = await client(() => `http://127.0.0.1:${(s.address() as AddressInfo).port}`).call('POST', '/auth/register', reg({ email: `fail${rnd}@test.local`, mobile: `+2786${rnd}` }));
     assert.equal(r.status, 201);
@@ -203,4 +209,82 @@ test('reference data endpoint lists provinces, categories and skills', async () 
   assert.equal(r.body.provinces.length, 9);
   assert.equal(r.body.categories.length, 17);
   assert.ok(r.body.skills.length >= 20);
+});
+
+test('caller-set system/staff flags do not grant RLS access; only the separate DB identity does', async () => {
+  const target = (await admin.query('SELECT id FROM users WHERE email=$1', [seekerEmail])).rows[0].id as string;
+  const appClient = await pool.connect();
+  try {
+    await appClient.query('BEGIN');
+    await appClient.query("SELECT set_config('app.user_id',$1,true), set_config('app.is_staff','on',true), set_config('app.is_system','on',true)", [target]);
+    const flags = await appClient.query('SELECT public.app_is_staff() AS staff, public.app_is_system() AS system');
+    assert.deepEqual(flags.rows[0], { staff: false, system: false });
+    const privileges = await appClient.query("SELECT has_table_privilege(current_user,'user_roles','INSERT') AS can_grant, has_column_privilege(current_user,'users','two_factor_enabled','UPDATE') AS can_edit_mfa, has_function_privilege(current_user,'public.provision_initial_super_admin(public.citext,bytea,bigint,text[])','EXECUTE') AS can_provision");
+    assert.deepEqual(privileges.rows[0], { can_grant: false, can_edit_mfa: false, can_provision: false });
+    const own = await appClient.query('SELECT id FROM users');
+    assert.deepEqual(own.rows.map((r) => r.id), [target]);
+    assert.equal((await appClient.query('SELECT count(*)::int AS n FROM user_roles')).rows[0].n, 0);
+    await assert.rejects(appClient.query(`INSERT INTO user_roles(user_id,role) VALUES($1,'support_agent')`, [target]), (e: any) => e.code === '42501');
+    await appClient.query('ROLLBACK');
+  } finally { appClient.release(); }
+  const trusted = await systemTx(systemPool, {}, (c) => c.query('SELECT public.app_is_system() AS system'));
+  assert.equal(trusted.rows[0].system, true);
+});
+
+test('offline provisioning login grants only the named personal admin and writes an audit record', async () => {
+  adminTotpSecret = newTotpSecret(); adminRecoveryCodes = newRecoveryCodes();
+  const created = await admin.query(`INSERT INTO users(email,mobile,password_hash,account_type,status,email_verified_at,mobile_verified_at,adult_confirmed_at)
+    VALUES($1,$2,$3,'job_seeker','active',now(),now(),now()) RETURNING id`,
+  [superAdminEmail, `+2787${rnd}`, await hashPassword('Str0ngPassw0rd')]);
+  const step = Math.floor(Date.now() / 30_000) - 1;
+  const privilege = await provisioner.query("SELECT has_function_privilege(current_user,'public.provision_initial_super_admin(public.citext,bytea,bigint,text[])','EXECUTE') AS allowed, pg_has_role(session_user,'doogle_app','member') AS app_role");
+  assert.deepEqual(privilege.rows[0], { allowed: true, app_role: false });
+  const result = await provisioner.query(`SELECT public.provision_initial_super_admin($1::public.citext,$2::bytea,$3::bigint,$4::text[]) AS user_id`, [
+    superAdminEmail, encryptTotpSecret(adminTotpSecret, String(env.MFA_ENCRYPTION_KEY)), step, adminRecoveryCodes.map(recoveryCodeHash),
+  ]);
+  assert.equal(result.rows[0].user_id, created.rows[0].id);
+  const account = await admin.query('SELECT account_type,two_factor_enabled,two_factor_secret_enc IS NOT NULL AS encrypted FROM users WHERE id=$1', [created.rows[0].id]);
+  assert.deepEqual(account.rows[0], { account_type: 'admin', two_factor_enabled: true, encrypted: true });
+  const audit = await admin.query(`SELECT count(*)::int AS n FROM audit_logs WHERE actor_role='bootstrap_operator'
+    AND action='admin_role_grant' AND entity_id=$1 AND after_state->>'operator_db_role'=$2`, [created.rows[0].id, process.env.DOOGLE_TEST_PROVISION_ROLE]);
+  assert.equal(audit.rows[0].n, 1);
+  await assert.rejects(provisioner.query(`SELECT public.provision_initial_super_admin($1::public.citext,$2::bytea,$3::bigint,$4::text[])`, [
+    'support@atlastechnologygroup.co.za', encryptTotpSecret(adminTotpSecret, String(env.MFA_ENCRYPTION_KEY)), step, adminRecoveryCodes.map(recoveryCodeHash),
+  ]), (e: any) => e.code === 'P0001');
+});
+
+test('super_admin login requires non-replayed TOTP or single-use recovery code; reset email cannot bypass MFA', async () => {
+  const email = superAdminEmail, secret = adminTotpSecret, recoveryCodes = adminRecoveryCodes;
+  const adminId = (await admin.query('SELECT id FROM users WHERE email=$1', [email])).rows[0].id as string;
+
+  const rootAdmin = client();
+  assert.equal((await rootAdmin.call('POST', '/auth/login', { email, password: 'Str0ngPassw0rd' })).status, 401);
+  const step = Math.floor(Date.now() / 30_000); const code = totpAt(secret, step);
+  const wrongCode = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+  assert.equal((await rootAdmin.call('POST', '/auth/login', { email, password: 'Str0ngPassw0rd', totpCode: wrongCode })).status, 401);
+  assert.equal((await rootAdmin.call('POST', '/auth/login', { email, password: 'Str0ngPassw0rd', totpCode: code })).status, 200);
+  assert.equal((await rootAdmin.call('GET', '/admin/audit-log')).status, 200);
+  const session = await admin.query('SELECT mfa_verified_at FROM user_sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [adminId]);
+  assert.ok(session.rows[0].mfa_verified_at);
+  assert.equal((await client().call('POST', '/auth/login', { email, password: 'Str0ngPassw0rd', totpCode: code })).status, 401, 'TOTP step must not be replayable');
+
+  assert.equal((await anon.call('POST', '/auth/password-reset/request', { email })).status, 202);
+  const resetCode = codeFor(email, 'email');
+  assert.equal((await anon.call('POST', '/auth/password-reset/confirm', { email, code: resetCode, newPassword: 'N3wStrongPassw0rd' })).status, 200);
+  assert.equal((await client().call('POST', '/auth/login', { email, password: 'N3wStrongPassw0rd' })).status, 401, 'email password recovery must not remove the second-factor requirement');
+
+  const recovered = client();
+  assert.equal((await recovered.call('POST', '/auth/login', { email, password: 'N3wStrongPassw0rd', recoveryCode: recoveryCodes[0] })).status, 200);
+  assert.equal((await recovered.call('GET', '/admin/audit-log')).status, 200);
+  assert.equal((await client().call('POST', '/auth/login', { email, password: 'N3wStrongPassw0rd', recoveryCode: recoveryCodes[0] })).status, 401, 'a recovery code is one-use');
+  assert.equal((await mod.call('GET', '/admin/audit-log')).status, 403, 'ordinary moderator cannot access restricted admin audit');
+  assert.equal((await rootAdmin.call('POST', `/admin/users/${adminId}/roles`, { role: 'super_admin' })).status, 404, 'there is no application role-grant route');
+
+  const setup = await recovered.call('POST', '/auth/admin-mfa/setup', {});
+  assert.equal(setup.status, 200);
+  const nextStep = Math.floor(Date.now() / 30_000);
+  const confirmation = await recovered.call('POST', '/auth/admin-mfa/confirm', { code: totpAt(setup.body.secret, nextStep) });
+  assert.equal(confirmation.status, 200);
+  assert.equal(confirmation.body.recoveryCodes.length, 10);
+  assert.equal((await recovered.call('GET', '/admin/audit-log')).status, 401, 'MFA re-enrollment revokes the existing session');
 });

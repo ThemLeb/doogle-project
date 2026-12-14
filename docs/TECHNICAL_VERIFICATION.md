@@ -1,6 +1,6 @@
 # Doogle technical verification checklist
 
-**Snapshot:** 13 December 2026  
+**Snapshot:** 14 December 2026
 **Purpose:** Separate code-level wiring from checks that require a running application, database, provider accounts, or deployment.
 
 ## Current check results
@@ -12,12 +12,12 @@
 | Backend environment loading | **Configured in source; runtime not verified** | `npm run dev` and `npm start` now pass Node's `--env-file=.env` option. The local `.env` file is absent in this checkout, so neither command has been started here. |
 | Staff UI | **Added in source; runtime not verified** | `/admin` is role-gated and calls the existing moderation, report, support-ticket, and analytics endpoints. Staff actions need a seeded staff account and database-backed end-to-end testing. |
 | Support UI | **Added in source; runtime not verified** | `/support` submits requests and lists a signed-in user's requests. Staff status changes are in the admin screen; replies still happen outside the app. |
-| Database schema and migrations | **Present; current database state unknown** | Five migrations and reference seeds exist. No database process answered on port 5432 during this check, and there is no `backend/.env` in this checkout. Do not assume a schema was applied or that its data is correct. |
-| Database security and row-level access | **Designed in code/SQL; live behavior not verified** | RLS, non-owner API role, public-safe views, and transaction context are implemented. Verify with a real PostgreSQL instance and tests under both normal and staff accounts. |
-| Current API/web build | **Not verified** | `node_modules` is absent. Installing locked dependencies previously failed because `registry.npmjs.org` could not be resolved. The new support/admin UI and production static-route change have not been type-checked or built. |
-| Existing automated tests | **Historical result only** | The README records 40 backend tests passing against PostgreSQL 16 on 8 Dec 2026. Those results predate recent changes and do not establish current correctness. |
-| Live application checks | **Unavailable in this workspace** | No process responded on ports 3000, 4001, 4002, or 5432. The former test setup script was found to drop a fixed database and change the cluster-wide `postgres` password. It has now been replaced with helpers that create a unique disposable test database and temporary roles; those scripts still need a run in WSL against a local PostgreSQL instance. |
-| Production integrations | **Not configured** | Real email is not implemented, real SMS has not been verified, Turnstile keys are absent, and no production hosting, TLS, monitoring, backups, or restore drill is configured. |
+| Database schema and migrations | **Applied only to disposable local test databases** | Migrations 001–009 and seeds were applied successfully to fresh PostgreSQL 18 disposable databases during the focused test runs. Staging and production schema state remain unknown; no persistent deployment database was touched. |
+| Database security and row-level access | **Focused local integration checks pass** | Tests confirm caller-set `app.is_system` and `app.is_staff` do not grant access, ordinary API credentials cannot mutate `user_roles` or MFA fields, user reads remain scoped, and only the separate `doogle_system` login gains system context. No staging runtime identity has been inspected. |
+| Admin provisioning and MFA | **Implemented and verified locally; no account provisioned** | The one-time offline provisioner is restricted to `lebesethemba@yahoo.com`, audits the grant, and rejects the shared support address. Super-admin login requires replay-protected TOTP or a single-use recovery code; password reset does not bypass MFA. The integration account was created only in a disposable test DB. |
+| Current API/web checks | **Passed locally** | Backend typecheck and 32 tests pass against disposable PostgreSQL 18. MFA/RLS unit and integration checks pass. Web typecheck and production build pass. `npm audit` reports zero vulnerabilities after upgrading Zod to 4.6.7. |
+| Live application and deployment checks | **Not verified** | No staging or production deployment was inspected or changed. Provider delivery, hosting, TLS, backups, monitoring, and current database roles still require operator setup and staging verification. |
+| Production integrations | **Not configured** | Real email is not implemented, real SMS has not been verified, Turnstile keys are absent, and no production hosting, TLS, monitoring, backups, or restore drill is configured. Email-based password recovery therefore needs a real provider before use. |
 
 ## Page and API map
 
@@ -37,6 +37,8 @@
 - A user-facing editor for email/SMS preferences, account deletion execution, and scheduled retention cleanup.
 - Production ID verification, secure document storage, malware scanning, and delivery/monitoring of provider webhooks.
 - The current terms and privacy documents are drafts. They are not linked as approved public policies.
+- Staging must be manually configured with separate API and system DB login secrets, `MFA_ENCRYPTION_KEY` (32 random bytes, 64 hex characters, also available to the provisioning operator), and real email delivery. The staging bootstrap refuses pending migrations unless `APPLY_STAGING_MIGRATIONS=true` is explicitly set.
+- No admin account has been provisioned. The initial verified account and authenticator must be enrolled using `npm run provision:super-admin` with a dedicated `doogle_admin_provisioner` login. Store recovery codes securely. Never use `support@atlastechnologygroup.co.za` as admin login/recovery; Themba's personal address is `lebesethemba@yahoo.com`.
 
 ## Safe path to a verifiable local build
 

@@ -12,16 +12,17 @@ import { makePool } from '../src/db.js';
 import { MemoryNotifier, allowAllCaptcha } from '../src/providers.js';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web');
-const base = { DATABASE_URL: 'postgres://nobody:nothing@127.0.0.1:1/none', OTP_SECRET: 'x'.repeat(40), AUTH_RATE_MAX: '1000' };
+const base = { DATABASE_URL: 'postgres://nobody:nothing@127.0.0.1:1/none', SYSTEM_DATABASE_URL: 'postgres://nobody:nothing@127.0.0.1:1/none', MFA_ENCRYPTION_KEY: 'ab'.repeat(32), OTP_SECRET: 'x'.repeat(40), AUTH_RATE_MAX: '1000' };
 const pool = makePool(base.DATABASE_URL);
+const systemPool = makePool(base.SYSTEM_DATABASE_URL);
 let dev: Server, prod: Server, devUrl = '', prodUrl = '';
-const start = (env: Record<string, string>) => new Promise<Server>((ok) => { const s = createApp({ pool, config: loadConfig({ ...base, ...env } as NodeJS.ProcessEnv), notifier: new MemoryNotifier(), captcha: allowAllCaptcha }).listen(0, () => ok(s)); });
+const start = (env: Record<string, string>) => new Promise<Server>((ok) => { const s = createApp({ pool, systemPool, config: loadConfig({ ...base, ...env } as NodeJS.ProcessEnv), notifier: new MemoryNotifier(), captcha: allowAllCaptcha }).listen(0, () => ok(s)); });
 
 before(async () => {
   dev = await start({ NODE_ENV: 'development' }); devUrl = `http://127.0.0.1:${(dev.address() as AddressInfo).port}`;
   prod = await start({ NODE_ENV: 'production', TURNSTILE_SECRET: 'test-secret' }); prodUrl = `http://127.0.0.1:${(prod.address() as AddressInfo).port}`;
 });
-after(async () => { dev.close(); prod.close(); await pool.end(); });
+after(async () => { dev.close(); prod.close(); await pool.end(); await systemPool.end(); });
 
 test('the four pages and their assets are served by the API server', async () => {
   for (const [p, type] of [['/register.html', 'text/html'], ['/login.html', 'text/html'], ['/find.html', 'text/html'], ['/job.html', 'text/html'], ['/css/doogle.css', 'text/css'], ['/js/doogle.js', 'javascript'], ['/js/find.js', 'javascript']] as const) {
