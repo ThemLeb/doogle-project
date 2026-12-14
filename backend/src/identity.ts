@@ -95,9 +95,10 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
     const b = z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(500).optional() })
       .refine((v) => v.decision === 'approved' || (v.note && v.note.length >= 3), { message: 'A reason is required when rejecting' }).parse(req.body);
     await tx(pool, ctxOf(u), async (c: any) => {
-      const own = await c.query(`SELECT user_id FROM verification_records WHERE id=$1 AND kind='identity'`, [id]);
+      const own = await c.query(`SELECT user_id, document_id FROM verification_records WHERE id=$1 AND kind='identity'`, [id]);
       if (!own.rows[0]) throw new HttpError(404, 'Verification not found');
       if (own.rows[0].user_id === u.id) throw new HttpError(403, 'You cannot review your own identity check');
+      if (b.decision === 'approved' && !own.rows[0].document_id) throw new HttpError(422, 'Identity evidence is not available for review');
       const r: any = await c.query(
         `UPDATE verification_records SET state = $2::verification_state, note = COALESCE($3, note), reviewed_by = $4, reviewed_at = now(),
            expires_at = CASE WHEN $5::boolean THEN now() + interval '2 years' ELSE NULL END
@@ -105,6 +106,7 @@ export function registerIdentityRoutes(app: Express, k: IdentityHelpers) {
         [id, b.decision, b.note ?? null, u.id, b.decision === 'approved']);
       if (!r.rows[0]) throw new HttpError(409, 'This check has already been reviewed');
     });
+    await auditStaff(u, req, 'identity_' + b.decision, 'verification_records', id, { note: b.note ?? null });
     res.json({ ok: true });
   }));
 }

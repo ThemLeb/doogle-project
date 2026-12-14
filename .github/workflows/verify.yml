@@ -1,0 +1,55 @@
+name: Verify Doogle
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [codex/owner-admin-security-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          sudo service postgresql start
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Typecheck and integration tests
+        working-directory: backend
+        shell: bash
+        run: |
+          bash ./tests/setup_test_db.sh > "$RUNNER_TEMP/doogle-test-env.sh"
+          source "$RUNNER_TEMP/doogle-test-env.sh"
+          test -n "$TEST_DATABASE_URL"
+          test -n "$TEST_ADMIN_DATABASE_URL"
+          trap 'bash ./tests/cleanup_test_db.sh || true' EXIT
+          npm run typecheck
+          npm test
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Typecheck and production build
+        working-directory: web
+        run: |
+          npm run typecheck
+          npm run build

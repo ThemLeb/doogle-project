@@ -13,6 +13,9 @@ type Applicant = {
   userId: string;
   displayName: string;
   skills: string[];
+  bio?: string | null;
+  province?: string | null;
+  languages?: string[] | null;
   status: string;
   matchScore: number | null;
   basicVerified: boolean;
@@ -223,6 +226,8 @@ function PosterDashboard({ me }: { me: Me }) {
                         <div>
                           <b>{applicant.displayName || 'Applicant'}</b>
                           <div className="mut">{applicant.skills?.length ? applicant.skills.join(' · ') : 'Skills not listed'}{applicant.reviewCount ? ' · ' + applicant.reviewCount + ' reviews' : ''}</div>
+                          {(applicant.province || applicant.languages?.length) && <div className="mut">{[applicant.province, applicant.languages?.length ? applicant.languages.join(', ') : null].filter(Boolean).join(' · ')}</div>}
+                          {applicant.bio && <p className="mut" style={{ maxWidth: 520, margin: '6px 0' }}>{applicant.bio}</p>}
                           {applicant.reviewCount > 0 && ratingAverage(applicant) && <div className="mut" aria-label="Average rating">★ {ratingAverage(applicant)} / 5 average</div>}
                           {applicant.portfolioUrl && <a href={applicant.portfolioUrl} target="_blank" rel="noreferrer" className="mut" style={{ display: 'inline-block', marginTop: 4 }}>View portfolio ↗</a>}
                           {applicant.matchScore !== null && applicant.matchScore !== undefined && <div className="mut">Match score: {Math.round(applicant.matchScore)}%</div>}

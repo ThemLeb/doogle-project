@@ -5,7 +5,8 @@ import { useMe } from '../../lib/useMe';
 import ProfileDetails from '../../components/ProfileDetails';
 import ProfileSkills from '../../components/ProfileSkills';
 import ProfileVerification from '../../components/ProfileVerification';
-const TABS = [['details', 'Personal details'], ['skills', 'Skills and preferences'], ['verify', 'Verification']] as const;
+import SecuritySettings from '../../components/SecuritySettings';
+const TABS = [['details', 'Personal details'], ['skills', 'Skills and preferences'], ['verify', 'Verification'], ['security', 'Security']] as const;
 export default function Profile() {
   const { me, loading } = useMe(); const [tab, setTab] = useState<(typeof TABS)[number][0]>('details');
   if (loading) return <main className="wrap">Loading…</main>;
@@ -19,6 +20,7 @@ export default function Profile() {
     {tab === 'details' && <ProfileDetails />}
     {tab === 'skills' && <ProfileSkills />}
     {tab === 'verify' && <ProfileVerification />}
+    {tab === 'security' && <SecuritySettings isSuperAdmin={me.roles.includes('super_admin')} />}
     <Link href="/account/privacy" className="mut">Privacy and data requests</Link>
   </div></main>);
 }

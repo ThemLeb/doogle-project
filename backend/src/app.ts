@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
-import { randomUUID } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -10,16 +10,17 @@ import type pg from 'pg';
 import type { Config } from './config.js';
 import { tx, type Ctx } from './db.js';
 import type { Captcha, Notifier } from './providers.js';
-import { fakeVerify, hashPassword, newOtp, newToken, otpHash, passwordOk, safeEqual, sha256, verifyPassword } from './security.js';
+import { decryptTotpSecret, encryptTotpSecret, fakeVerify, hashPassword, newOtp, newToken, newTotpSecret, otpHash, passwordOk, safeEqual, sha256, verifyPassword, verifyTotp, matchingTotpStep } from './security.js';
 import { registerIdentityRoutes } from './identity.js';
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticatorTransport, type AuthenticationResponseJSON, type RegistrationResponseJSON, type WebAuthnCredential } from '@simplewebauthn/server';
 
 export type Deps = { pool: pg.Pool; config: Config; notifier: Notifier; captcha: Captcha };
-type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[] };
+type User = { id: string; accountType: 'job_seeker' | 'job_poster' | 'admin'; roles: string[]; mfaVerifiedAt?: Date | string | null };
 type Req = Request & { user?: User };
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const h = (fn: (req: Req, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => { fn(req as Req, res).catch(next); };
 
-const SESSION_DAYS = 7, MAX_FAILS = 5, LOCK_MINUTES = 15, MAX_OTP_ATTEMPTS = 5;
+const SESSION_DAYS = 7, MAX_FAILS = 5, LOCK_MINUTES = 15, MAX_OTP_ATTEMPTS = 5, OWNER_STEP_UP_MS = 10 * 60_000;
 const mobile = z.string().transform((s) => s.replace(/[\s-]/g, '')).transform((s) => (/^0\d{9}$/.test(s) ? '+27' + s.slice(1) : s)).refine((s) => /^\+[0-9]{9,15}$/.test(s), 'Invalid mobile number');
 const email = z.string().trim().toLowerCase().email().max(254);
 const channelEnum = z.enum(['email', 'mobile']);
@@ -49,6 +50,7 @@ export function createApp(d: Deps) {
   });
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: 600, standardHeaders: true, legacyHeaders: false }));
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: config.AUTH_RATE_MAX, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests. Try again later.' } });
+  const mfaLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many authenticator attempts. Try again later.' } });
 
   // ---- sessions ----
   app.use(async (req: Req, _res, next) => {
@@ -56,10 +58,10 @@ export function createApp(d: Deps) {
       const tok = req.cookies?.doogle_session as string | undefined;
       if (tok) {
         const r = await tx(pool, { system: true }, (c) => c.query(
-          `SELECT u.id, u.account_type, ARRAY(SELECT role::text FROM user_roles WHERE user_id = u.id) AS roles
+          `SELECT u.id, u.account_type, s.mfa_verified_at AS "mfaVerifiedAt", ARRAY(SELECT role::text FROM user_roles WHERE user_id = u.id) AS roles
            FROM user_sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.status = 'active' AND u.deleted_at IS NULL`, [sha256(tok)]));
-        if (r.rows[0]) req.user = { id: r.rows[0].id, accountType: r.rows[0].account_type, roles: r.rows[0].roles };
+        if (r.rows[0]) req.user = { id: r.rows[0].id, accountType: r.rows[0].account_type, roles: r.rows[0].roles, mfaVerifiedAt: r.rows[0].mfaVerifiedAt };
       }
       next();
     } catch (e) { next(e); }
@@ -68,6 +70,28 @@ export function createApp(d: Deps) {
   const auth = (req: Req) => { if (!req.user) throw new HttpError(401, 'Please log in'); return req.user; };
   const asType = (req: Req, t: User['accountType']) => { const u = auth(req); if (u.accountType !== t) throw new HttpError(403, 'Not allowed for this account type'); return u; };
   const ctxOf = (u: User): Ctx => ({ userId: u.id, staff: u.roles.length > 0, role: u.accountType });
+  const webauthnRpId = new URL(config.ALLOWED_ORIGIN).hostname;
+  const ownerProofSigningKey = () => {
+    if (!config.OWNER_PROOF_PRIVATE_KEY_B64) throw new HttpError(503, 'Owner proof signing is not configured');
+    try {
+      return createPrivateKey({ key: Buffer.from(config.OWNER_PROOF_PRIVATE_KEY_B64, 'base64'), format: 'der', type: 'pkcs8' });
+    } catch {
+      throw new HttpError(503, 'Owner proof signing key is invalid');
+    }
+  };
+  const encodeProofPart = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const signOwnerProof = (ownerRef: string, ownerName: string) => {
+    const now = Math.floor(Date.now() / 1000);
+    const header = encodeProofPart({ alg: 'EdDSA', typ: 'DoogleOwnerProof' });
+    const payload = encodeProofPart({
+      iss: 'Doogle', aud: 'doogle-owner-proof', ownerRef, name: ownerName,
+      role: 'Doogle owner', jti: randomUUID(), iat: now, exp: now + 300,
+    });
+    const signingInput = header + '.' + payload;
+    const signature = cryptoSign(null, Buffer.from(signingInput), ownerProofSigningKey()).toString('base64url');
+    return { proof: signingInput + '.' + signature, expiresAt: new Date((now + 300) * 1000).toISOString() };
+  };
+
   const cookieOpts = { httpOnly: true, sameSite: 'strict' as const, secure: config.NODE_ENV === 'production' || config.COOKIE_SECURE === 'true', path: '/' };
 
   const trySend = async (fn: () => Promise<void>) => { try { await fn(); return true; } catch (e) { console.error('message delivery failed:', (e as Error).message); return false; } };
@@ -155,7 +179,7 @@ export function createApp(d: Deps) {
     const b = z.object({ email, password: z.string().max(128), captchaToken: z.string().optional() }).parse(req.body);
     if (!(await d.captcha(b.captchaToken, req.ip))) throw new HttpError(400, 'Bot check failed');
     const generic = new HttpError(401, 'Incorrect email or password');
-    const row = (await tx(pool, { system: true }, (c) => c.query('SELECT id, password_hash, status, failed_login_count, locked_until FROM users WHERE email=$1 AND deleted_at IS NULL', [b.email]))).rows[0];
+    const row = (await tx(pool, { system: true }, (c) => c.query(`SELECT id, password_hash, status, failed_login_count, locked_until, ARRAY(SELECT role::text FROM user_roles WHERE user_id=users.id) AS roles FROM users WHERE email=$1 AND deleted_at IS NULL`, [b.email]))).rows[0];
     if (!row) { await fakeVerify(b.password); throw generic; }
     if (row.locked_until && new Date(row.locked_until) > new Date()) throw new HttpError(429, 'Too many attempts. Try again later.');
     const ok = await verifyPassword(row.password_hash, b.password);
@@ -167,6 +191,19 @@ export function createApp(d: Deps) {
       throw generic;
     }
     if (row.status !== 'active') throw new HttpError(403, 'Please verify your email and mobile number first');
+    if ((row.roles as string[]).includes('super_admin')) {
+      if (!config.MFA_ENCRYPTION_KEY) throw new HttpError(503, 'Owner authenticator service is not configured');
+      const mfaState = await tx(pool, { system: true }, async (c) => {
+        const factor = await c.query('SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true', [row.id]);
+        const passkeys = await c.query('SELECT 1 FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL LIMIT 1', [row.id]);
+        return { factorEnabled: Boolean(factor.rowCount), passkeyAvailable: Boolean(passkeys.rowCount) };
+      });
+      const challenge = newToken();
+      const purpose = mfaState.factorEnabled ? 'login' : 'enrollment';
+      await tx(pool, { system: true }, (c) => c.query(`INSERT INTO mfa_login_challenges(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,$3,now()+interval '5 minutes')`, [sha256(challenge), row.id, purpose]));
+      res.status(202).json({ mfaRequired: true, enrollmentRequired: !mfaState.factorEnabled, passkeyAvailable: mfaState.factorEnabled && mfaState.passkeyAvailable, challenge });
+      return;
+    }
     const token = newToken();
     const suspicious = await tx(pool, { system: true }, async (c) => {
       const seen = await c.query(`SELECT count(*) FILTER (WHERE success) AS total, count(*) FILTER (WHERE success AND ip = $2::inet) AS same FROM login_events WHERE user_id=$1`, [row.id, req.ip ?? null]);
@@ -178,6 +215,163 @@ export function createApp(d: Deps) {
       return sus;
     });
     if (suspicious) await trySend(() => notifier.sendEmail(b.email, 'New Doogle sign-in', 'We noticed a sign-in from a new network. If this was not you, reset your password and log out of all devices.'));
+    res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
+  }));
+  auth_.post('/totp/verify', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const token = newToken();
+    const ok = await tx(pool, { system: true }, async (c) => {
+      const cr = await c.query("SELECT token_hash,user_id,purpose,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='login' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const challenge = cr.rows[0];
+      if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return false;
+      const owner = await c.query("SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'", [challenge.user_id]);
+      const factor = await c.query("SELECT secret_encrypted,last_used_step FROM user_totp_factors WHERE user_id=$1 AND enabled=true", [challenge.user_id]);
+      if (!owner.rowCount || !factor.rows[0]) {
+        await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
+        return false;
+      }
+      const secret = decryptTotpSecret(factor.rows[0].secret_encrypted, encryptionKey);
+      const step = matchingTotpStep(secret, b.code);
+      if (step === null || (factor.rows[0].last_used_step !== null && step <= Number(factor.rows[0].last_used_step))) {
+        await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]);
+        return false;
+      }
+      const used = await c.query("UPDATE user_totp_factors SET last_used_step=$2 WHERE user_id=$1 AND COALESCE(last_used_step,0)<$2", [challenge.user_id, step]);
+      if (!used.rowCount) { await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]); return false; }
+      await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
+      await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [challenge.user_id]);
+      await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [challenge.user_id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      return true;
+    });
+    if (!ok) throw new HttpError(401, 'Invalid or expired authenticator challenge');
+    res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
+  }));
+  auth_.post('/totp/enroll', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const secret = newTotpSecret();
+    const encrypted = encryptTotpSecret(secret, encryptionKey);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='enrollment' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const challenge = cr.rows[0];
+      if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return null;
+      const owner = await c.query("SELECT u.email FROM user_roles r JOIN users u ON u.id=r.user_id WHERE r.user_id=$1 AND r.role::text='super_admin' AND u.status='active' AND u.deleted_at IS NULL", [challenge.user_id]);
+      if (!owner.rows[0]) { await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]); return null; }
+      const saved = await c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,pending_attempts=0,last_used_step=NULL,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [challenge.user_id, encrypted]);
+      if (!saved.rowCount) return null;
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1::uuid,'super_admin','owner_mfa_enrollment_started','user',$1::text,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      return { userId: challenge.user_id as string, email: owner.rows[0].email as string };
+    });
+    if (!result) throw new HttpError(400, 'Enrollment challenge is invalid or expired');
+    const label = encodeURIComponent('Doogle:' + result.email);
+    const otpauthUri = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=Doogle&algorithm=SHA1&digits=6&period=30";
+    res.setHeader('Cache-Control', 'no-store').json({ secret, otpauthUri, expiresInSeconds: 900 });
+  }));
+  auth_.post('/totp/enroll/confirm', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Owner authenticator service is not configured');
+    const token = newToken();
+    const ok = await tx(pool, { system: true }, async (c) => {
+      const cr = await c.query("SELECT token_hash,user_id,attempts FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='enrollment' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const challenge = cr.rows[0];
+      if (!challenge || challenge.attempts >= MAX_OTP_ATTEMPTS) return false;
+      const owner = await c.query("SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'", [challenge.user_id]);
+      const f = await c.query("SELECT secret_encrypted,pending_expires_at,pending_attempts FROM user_totp_factors WHERE user_id=$1 AND enabled=false FOR UPDATE", [challenge.user_id]);
+      const factor = f.rows[0];
+      if (!owner.rowCount || !factor || !factor.pending_expires_at || new Date(factor.pending_expires_at) <= new Date() || factor.pending_attempts >= MAX_OTP_ATTEMPTS) return false;
+      const secret = decryptTotpSecret(factor.secret_encrypted, encryptionKey);
+      const step = matchingTotpStep(secret, b.code);
+      if (step === null) {
+        await c.query("UPDATE user_totp_factors SET pending_attempts=pending_attempts+1,pending_expires_at=CASE WHEN pending_attempts+1 >= $2 THEN now() ELSE pending_expires_at END WHERE user_id=$1", [challenge.user_id, MAX_OTP_ATTEMPTS]);
+        await c.query("UPDATE mfa_login_challenges SET attempts=attempts+1 WHERE token_hash=$1", [challenge.token_hash]);
+        return false;
+      }
+      await c.query("UPDATE user_totp_factors SET enabled=true,confirmed_at=now(),pending_expires_at=NULL,pending_attempts=0,last_used_step=$2,updated_at=now() WHERE user_id=$1", [challenge.user_id, step]);
+      await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1", [challenge.token_hash]);
+      await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [challenge.user_id]);
+      await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [challenge.user_id, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1::uuid,'super_admin','owner_mfa_enrollment_completed','user',$1::text,$2,$3,'{\"factor\":\"totp\"}'::jsonb)", [challenge.user_id, req.ip ?? null, req.get('user-agent') ?? null]);
+      return true;
+    });
+    if (!ok) throw new HttpError(401, 'Invalid or expired enrollment challenge');
+    res.setHeader('Cache-Control', 'no-store').cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
+  }));
+  auth_.post('/webauthn/options', mfaLimiter, h(async (req, res) => {
+    const b = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/) }).parse(req.body);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const challenge = await c.query("SELECT user_id FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='login' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.challenge)]);
+      const ownerId = challenge.rows[0]?.user_id as string | undefined;
+      if (!ownerId) return null;
+      const owner = await c.query("SELECT u.email FROM users u JOIN user_roles r ON r.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'", [ownerId]);
+      const factors = await c.query("SELECT 1 FROM user_totp_factors WHERE user_id=$1 AND enabled=true", [ownerId]);
+      const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [ownerId]);
+      if (!owner.rowCount || !factors.rowCount || !keys.rowCount) return null;
+      const options = await generateAuthenticationOptions({
+        rpID: webauthnRpId, userVerification: 'required',
+        allowCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransport[] })),
+      });
+      await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'authentication',now()+interval '5 minutes')", [ownerId, options.challenge]);
+      return options;
+    });
+    if (!result) throw new HttpError(400, 'Passkey sign-in is not available for this challenge');
+    res.setHeader('Cache-Control', 'no-store').json(result);
+  }));
+  auth_.post('/webauthn/verify', mfaLimiter, h(async (req, res) => {
+    const b = z.object({
+      loginChallenge: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/),
+      webauthnChallenge: z.string().min(20).max(200),
+      credential: z.unknown(),
+    }).parse(req.body);
+    const setup = await tx(pool, { system: true }, async (c) => {
+      const login = await c.query("SELECT token_hash,user_id FROM mfa_login_challenges WHERE token_hash=$1 AND purpose='login' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [sha256(b.loginChallenge)]);
+      const userId = login.rows[0]?.user_id as string | undefined;
+      if (!userId) return null;
+      const challenge = await c.query("SELECT id FROM owner_webauthn_challenges WHERE user_id=$1 AND challenge=$2 AND purpose='authentication' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [userId, b.webauthnChallenge]);
+      if (!challenge.rowCount) return null;
+      const credentialId = (b.credential as { id?: unknown })?.id;
+      if (typeof credentialId !== 'string') return null;
+      const key = await c.query("SELECT id,credential_id,public_key,counter,transports FROM owner_passkeys WHERE user_id=$1 AND credential_id=$2 AND revoked_at IS NULL FOR UPDATE", [userId, credentialId]);
+      if (!key.rows[0]) return null;
+      return { userId, loginTokenHash: login.rows[0].token_hash as string, key: key.rows[0] };
+    });
+    if (!setup) throw new HttpError(401, 'Invalid or expired passkey challenge');
+    const credential: WebAuthnCredential = {
+      id: setup.key.credential_id,
+      publicKey: new Uint8Array(setup.key.public_key),
+      counter: Number(setup.key.counter),
+      transports: setup.key.transports as AuthenticatorTransport[],
+    };
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: b.credential as AuthenticationResponseJSON,
+        expectedChallenge: b.webauthnChallenge,
+        expectedOrigin: config.ALLOWED_ORIGIN,
+        expectedRPID: webauthnRpId,
+        requireUserVerification: true,
+        credential,
+      });
+    } catch {
+      throw new HttpError(401, 'Passkey verification failed');
+    }
+    if (!verification.verified) throw new HttpError(401, 'Passkey verification failed');
+    const token = newToken();
+    await tx(pool, { system: true }, async (c) => {
+      const consumed = await c.query("UPDATE owner_webauthn_challenges SET consumed_at=now() WHERE challenge=$1 AND user_id=$2 AND consumed_at IS NULL AND expires_at>now() RETURNING id", [b.webauthnChallenge, setup.userId]);
+      const login = await c.query("UPDATE mfa_login_challenges SET consumed_at=now() WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() RETURNING user_id", [setup.loginTokenHash]);
+      if (!consumed.rowCount || !login.rowCount) throw new HttpError(401, 'Passkey challenge has already been used');
+      await c.query("UPDATE owner_passkeys SET counter=$2,last_used_at=now() WHERE id=$1 AND revoked_at IS NULL", [setup.key.id, verification.authenticationInfo.newCounter]);
+      await c.query("UPDATE users SET failed_login_count=0,locked_until=NULL,last_login_at=now() WHERE id=$1", [setup.userId]);
+      await c.query("INSERT INTO login_events(user_id,ip,user_agent,success) VALUES ($1,$2,$3,true)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
+      await c.query("INSERT INTO user_sessions(user_id,token_hash,ip,user_agent,expires_at,mfa_verified_at) VALUES ($1,$2,$3,$4,now()+make_interval(days=>$5),now())", [setup.userId, sha256(token), req.ip ?? null, req.get('user-agent') ?? null, SESSION_DAYS]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1::uuid,'super_admin','owner_passkey_login','user',$1::text,$2,$3,'{\"method\":\"webauthn\"}'::jsonb)", [setup.userId, req.ip ?? null, req.get('user-agent') ?? null]);
+    });
     res.cookie('doogle_session', token, { ...cookieOpts, maxAge: SESSION_DAYS * 86_400_000 }).json({ ok: true });
   }));
   auth_.post('/logout', h(async (req, res) => {
@@ -214,7 +408,233 @@ export function createApp(d: Deps) {
   }));
   app.use('/auth', auth_);
 
+  app.get('/me/mfa/passkeys', h(async (req, res) => {
+    const u = auth(req);
+    if (!u.roles.includes('super_admin')) throw new HttpError(403, 'Not allowed');
+    const keys = await tx(pool, { system: true }, (c) => c.query("SELECT id,name,created_at AS \"createdAt\",last_used_at AS \"lastUsedAt\" FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL ORDER BY created_at", [u.id]));
+    res.setHeader('Cache-Control', 'no-store').json(keys.rows);
+  }));
+  app.post('/me/mfa/passkeys/register/options', mfaLimiter, h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const owner = await c.query("SELECT u.email,p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL", [u.id]);
+      if (!owner.rows[0]) return null;
+      const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [u.id]);
+      await c.query("INSERT INTO owner_webauthn_user_ids(user_id) VALUES ($1) ON CONFLICT(user_id) DO NOTHING", [u.id]);
+      const privateId = await c.query("SELECT webauthn_user_id FROM owner_webauthn_user_ids WHERE user_id=$1", [u.id]);
+      const options = await generateRegistrationOptions({
+        rpName: 'Doogle', rpID: webauthnRpId,
+        userID: Buffer.from(String(privateId.rows[0].webauthn_user_id).replace(/-/g, ''), 'hex'),
+        userName: owner.rows[0].email,
+        userDisplayName: owner.rows[0].full_name,
+        attestationType: 'none',
+        supportedAlgorithmIDs: [-7, -257],
+        authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        excludeCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransport[] })),
+      });
+      await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'registration',now()+interval '5 minutes')", [u.id, options.challenge]);
+      return options;
+    });
+    if (!result) throw new HttpError(404, 'Owner account not found');
+    res.setHeader('Cache-Control', 'no-store').json(result);
+  }));
+  app.post('/me/mfa/passkeys/register/verify', mfaLimiter, h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const b = z.object({
+      challenge: z.string().min(20).max(200),
+      name: z.string().trim().min(1).max(80),
+      credential: z.unknown(),
+    }).parse(req.body);
+    const challenge = await tx(pool, { system: true }, async (c) => {
+      const row = await c.query("SELECT id FROM owner_webauthn_challenges WHERE user_id=$1 AND challenge=$2 AND purpose='registration' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [u.id, b.challenge]);
+      return row.rows[0]?.id as string | undefined;
+    });
+    if (!challenge) throw new HttpError(400, 'Passkey registration challenge is invalid or expired');
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response: b.credential as RegistrationResponseJSON,
+        expectedChallenge: b.challenge,
+        expectedOrigin: config.ALLOWED_ORIGIN,
+        expectedRPID: webauthnRpId,
+        requireUserVerification: true,
+      });
+    } catch {
+      throw new HttpError(400, 'Passkey registration verification failed');
+    }
+    if (!verification.verified || !verification.registrationInfo) throw new HttpError(400, 'Passkey registration verification failed');
+    const info = verification.registrationInfo;
+    const credential = info.credential;
+    await tx(pool, { system: true }, async (c) => {
+      const consumed = await c.query("UPDATE owner_webauthn_challenges SET consumed_at=now() WHERE id=$1 AND user_id=$2 AND purpose='registration' AND consumed_at IS NULL AND expires_at>now() RETURNING id", [challenge, u.id]);
+      if (!consumed.rowCount) throw new HttpError(400, 'Passkey registration challenge has already been used');
+      await c.query("INSERT INTO owner_passkeys(user_id,credential_id,public_key,counter,transports,device_type,backed_up,name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [
+        u.id, credential.id, Buffer.from(credential.publicKey), credential.counter,
+        credential.transports ?? [], info.credentialDeviceType, info.credentialBackedUp, b.name,
+      ]);
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_passkey_registered','owner_passkey',$2,$3,$4,jsonb_build_object('name',$5))", [u.id, credential.id, req.ip ?? null, req.get('user-agent') ?? null, b.name]);
+    });
+    res.json({ ok: true });
+  }));
+  app.delete('/me/mfa/passkeys/:id', h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const id = z.string().uuid().parse(req.params.id);
+    const result = await tx(pool, { system: true }, async (c) => {
+      const revoked = await c.query("UPDATE owner_passkeys SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING credential_id,name", [id, u.id]);
+      if (!revoked.rowCount) return false;
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_passkey_revoked','owner_passkey',$2,$3,$4,jsonb_build_object('name',$5))", [u.id, id, req.ip ?? null, req.get('user-agent') ?? null, revoked.rows[0].name]);
+      return true;
+    });
+    if (!result) throw new HttpError(404, 'Passkey not found');
+    res.json({ ok: true });
+  }));
+
+  app.post('/me/owner-proof/options', mfaLimiter, h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    if (!config.OWNER_PROOF_PRIVATE_KEY_B64) throw new HttpError(503, 'Owner proof signing is not configured');
+    const result = await tx(pool, { system: true }, async (c) => {
+      const owner = await c.query("SELECT p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id JOIN user_roles r ON r.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'", [u.id]);
+      if (!owner.rows[0] || owner.rows[0].full_name !== 'Themba Lebese') throw new HttpError(403, 'Owner proof is not available for this account');
+      const keys = await c.query("SELECT credential_id,transports FROM owner_passkeys WHERE user_id=$1 AND revoked_at IS NULL", [u.id]);
+      if (!keys.rowCount) throw new HttpError(409, 'Register an owner passkey before requesting ownership proof');
+      const options = await generateAuthenticationOptions({
+        rpID: webauthnRpId, userVerification: 'required',
+        allowCredentials: keys.rows.map((key) => ({ id: key.credential_id, transports: key.transports as AuthenticatorTransport[] })),
+      });
+      await c.query("INSERT INTO owner_webauthn_challenges(user_id,challenge,purpose,expires_at) VALUES ($1,$2,'owner_proof',now()+interval '5 minutes')", [u.id, options.challenge]);
+      return options;
+    });
+    res.setHeader('Cache-Control', 'no-store').json(result);
+  }));
+  app.post('/me/owner-proof', mfaLimiter, h(async (req, res) => {
+    const u = staff(req, ['super_admin']);
+    const b = z.object({ challenge: z.string().min(20).max(200), credential: z.unknown() }).parse(req.body);
+    const setup = await tx(pool, { system: true }, async (c) => {
+      const challenge = await c.query("SELECT id FROM owner_webauthn_challenges WHERE user_id=$1 AND challenge=$2 AND purpose='owner_proof' AND consumed_at IS NULL AND expires_at>now() FOR UPDATE", [u.id, b.challenge]);
+      if (!challenge.rowCount) return null;
+      const owner = await c.query("SELECT p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id JOIN user_roles r ON r.user_id=u.id WHERE u.id=$1 AND u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'", [u.id]);
+      if (!owner.rows[0] || owner.rows[0].full_name !== 'Themba Lebese') return null;
+      const credentialId = (b.credential as { id?: unknown })?.id;
+      if (typeof credentialId !== 'string') return null;
+      const key = await c.query("SELECT id,credential_id,public_key,counter,transports FROM owner_passkeys WHERE user_id=$1 AND credential_id=$2 AND revoked_at IS NULL FOR UPDATE", [u.id, credentialId]);
+      if (!key.rows[0]) return null;
+      return { challengeId: challenge.rows[0].id as string, ownerName: owner.rows[0].full_name as string, key: key.rows[0] };
+    });
+    if (!setup) throw new HttpError(400, 'Ownership proof challenge is invalid or expired');
+    const credential: WebAuthnCredential = {
+      id: setup.key.credential_id, publicKey: new Uint8Array(setup.key.public_key),
+      counter: Number(setup.key.counter), transports: setup.key.transports as AuthenticatorTransport[],
+    };
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: b.credential as AuthenticationResponseJSON,
+        expectedChallenge: b.challenge, expectedOrigin: config.ALLOWED_ORIGIN,
+        expectedRPID: webauthnRpId, requireUserVerification: true, credential,
+      });
+    } catch {
+      throw new HttpError(401, 'Passkey confirmation failed');
+    }
+    if (!verification.verified) throw new HttpError(401, 'Passkey confirmation failed');
+    const proofResult = signOwnerProof(sha256(u.id), setup.ownerName);
+    await tx(pool, { system: true }, async (c) => {
+      const consumed = await c.query("UPDATE owner_webauthn_challenges SET consumed_at=now() WHERE id=$1 AND user_id=$2 AND purpose='owner_proof' AND consumed_at IS NULL AND expires_at>now() RETURNING id", [setup.challengeId, u.id]);
+      if (!consumed.rowCount) throw new HttpError(400, 'Ownership proof challenge has already been used');
+      await c.query("UPDATE owner_passkeys SET counter=GREATEST(counter,$2),last_used_at=now() WHERE id=$1 AND revoked_at IS NULL", [setup.key.id, verification.authenticationInfo.newCounter]);
+      const proofPayload = JSON.parse(Buffer.from(proofResult.proof.split('.')[1], 'base64url').toString('utf8')) as { jti: string; exp: number };
+      await c.query("INSERT INTO audit_logs(actor_id,actor_role,action,entity_type,entity_id,ip,user_agent,after_state) VALUES ($1,'super_admin','owner_proof_issued','owner_proof',$2,$3,$4,jsonb_build_object('expiresAt',to_timestamp($5)))", [u.id, proofPayload.jti, req.ip ?? null, req.get('user-agent') ?? null, proofPayload.exp]);
+    });
+    res.setHeader('Cache-Control', 'no-store').json(proofResult);
+  }));
+  app.post('/owner-proof/verify', rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many proof checks. Try again later.' } }), h(async (req, res) => {
+    const b = z.object({ proof: z.string().min(50).max(3000) }).parse(req.body);
+    const parts = b.proof.split('.');
+    if (parts.length !== 3) throw new HttpError(400, 'Invalid ownership proof');
+    const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
+    let header: unknown, rawClaims: unknown;
+    try {
+      header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8'));
+      rawClaims = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8'));
+    } catch { throw new HttpError(400, 'Invalid ownership proof'); }
+    if (!header || typeof header !== 'object' || (header as { alg?: unknown }).alg !== 'EdDSA' || (header as { typ?: unknown }).typ !== 'DoogleOwnerProof') throw new HttpError(400, 'Invalid ownership proof');
+    const claims = z.object({
+      iss: z.literal('Doogle'), aud: z.literal('doogle-owner-proof'),
+      ownerRef: z.string().regex(/^[a-f0-9]{64}$/), name: z.literal('Themba Lebese'),
+      role: z.literal('Doogle owner'), jti: z.string().uuid(),
+      iat: z.number().int(), exp: z.number().int(),
+    }).strict().safeParse(rawClaims);
+    if (!claims.success) throw new HttpError(400, 'Invalid ownership proof');
+    const now = Math.floor(Date.now() / 1000);
+    if (claims.data.exp <= now || claims.data.iat > now + 30 || claims.data.exp - claims.data.iat > 300) throw new HttpError(400, 'Ownership proof expired or has invalid dates');
+    const validSignature = cryptoVerify(null, Buffer.from(headerPart + '.' + payloadPart), createPublicKey(ownerProofSigningKey()), Buffer.from(signaturePart, 'base64url'));
+    if (!validSignature) throw new HttpError(400, 'Invalid ownership proof signature');
+    const activeOwner = await tx(pool, { system: true }, (c) => c.query("SELECT u.id,p.full_name FROM users u JOIN user_profiles p ON p.user_id=u.id JOIN user_roles r ON r.user_id=u.id WHERE u.status='active' AND u.deleted_at IS NULL AND r.role::text='super_admin'"));
+    const current = activeOwner.rows[0];
+    if (!current || current.full_name !== claims.data.name || sha256(current.id) !== claims.data.ownerRef) throw new HttpError(400, 'Proof no longer matches the active owner');
+    res.setHeader('Cache-Control', 'no-store').json({
+      verified: true, owner: claims.data.name, role: claims.data.role,
+      issuedAt: new Date(claims.data.iat * 1000).toISOString(),
+      expiresAt: new Date(claims.data.exp * 1000).toISOString(),
+    });
+  }));
+
   // ================= ME =================
+  app.get('/me/mfa/totp', h(async (req, res) => {
+    const u = auth(req);
+    const r = await tx(pool, { system: true }, (c) => c.query("SELECT enabled,pending_expires_at>now() AS pending FROM user_totp_factors WHERE user_id=$1", [u.id]));
+    res.setHeader('Cache-Control', 'no-store').json({ enabled: r.rows[0]?.enabled === true, pending: r.rows[0]?.pending === true });
+  }));
+  app.post('/me/mfa/totp/enroll', h(async (req, res) => {
+    const u = auth(req); const b = z.object({ password: z.string().max(128) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Authenticator enrollment is not configured');
+    const account = await tx(pool, { system: true }, (c) => c.query("SELECT email,password_hash FROM users WHERE id=$1 AND status='active'", [u.id]));
+    if (!account.rows[0] || !(await verifyPassword(account.rows[0].password_hash, b.password))) throw new HttpError(401, 'Current password is incorrect');
+    const secret = newTotpSecret();
+    const encrypted = encryptTotpSecret(secret, encryptionKey);
+    const saved = await tx(pool, { system: true }, (c) => c.query("INSERT INTO user_totp_factors(user_id,secret_encrypted,enabled,pending_expires_at,confirmed_at,updated_at) VALUES ($1,$2,false,now()+interval '15 minutes',NULL,now()) ON CONFLICT(user_id) DO UPDATE SET secret_encrypted=EXCLUDED.secret_encrypted,enabled=false,pending_expires_at=EXCLUDED.pending_expires_at,pending_attempts=0,last_used_step=NULL,confirmed_at=NULL,updated_at=now() WHERE user_totp_factors.enabled=false RETURNING user_id", [u.id, encrypted]));
+    if (!saved.rowCount) throw new HttpError(409, 'An authenticator is already enabled');
+    const label = encodeURIComponent('Doogle:' + account.rows[0].email);
+    const uri = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=Doogle&algorithm=SHA1&digits=6&period=30";
+    res.setHeader('Cache-Control', 'no-store').json({ secret, otpauthUri: uri, expiresInSeconds: 900 });
+  }));
+  app.post('/me/mfa/totp/confirm', mfaLimiter, h(async (req, res) => {
+    const u = auth(req); const b = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Authenticator enrollment is not configured');
+    const result = await tx(pool, { system: true }, async (c) => {
+      const f = await c.query("SELECT secret_encrypted,enabled,pending_expires_at,pending_attempts FROM user_totp_factors WHERE user_id=$1 FOR UPDATE", [u.id]);
+      const row = f.rows[0];
+      if (!row || row.enabled || !row.pending_expires_at || new Date(row.pending_expires_at) <= new Date() || row.pending_attempts >= MAX_OTP_ATTEMPTS) return false;
+      const secret = decryptTotpSecret(row.secret_encrypted, encryptionKey);
+      const step = matchingTotpStep(secret, b.code);
+      if (step === null) { await c.query("UPDATE user_totp_factors SET pending_attempts=pending_attempts+1,pending_expires_at=CASE WHEN pending_attempts+1 >= $2 THEN now() ELSE pending_expires_at END WHERE user_id=$1", [u.id, MAX_OTP_ATTEMPTS]); return false; }
+      await c.query("UPDATE user_totp_factors SET enabled=true,confirmed_at=now(),pending_expires_at=NULL,pending_attempts=0,last_used_step=$2,updated_at=now() WHERE user_id=$1", [u.id, step]);
+      return true;
+    });
+    if (!result) throw new HttpError(400, 'Invalid code or enrollment expired. Start again.');
+    res.json({ enabled: true });
+  }));
+  app.post('/me/mfa/totp/disable', h(async (req, res) => {
+    const u = auth(req);
+    if (u.roles.includes('super_admin')) throw new HttpError(403, 'Owner MFA can only be changed through the audited recovery procedure');
+    const b = z.object({ password: z.string().max(128), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const encryptionKey = config.MFA_ENCRYPTION_KEY;
+    if (!encryptionKey) throw new HttpError(503, 'Authenticator service is not configured');
+    const result = await tx(pool, { system: true }, async (c) => {
+      const account = await c.query("SELECT password_hash FROM users WHERE id=$1", [u.id]);
+      const f = await c.query("SELECT secret_encrypted,enabled FROM user_totp_factors WHERE user_id=$1 FOR UPDATE", [u.id]);
+      if (!account.rows[0] || !f.rows[0]?.enabled || !(await verifyPassword(account.rows[0].password_hash, b.password))) return false;
+      const secret = decryptTotpSecret(f.rows[0].secret_encrypted, encryptionKey);
+      if (!verifyTotp(secret, b.code)) return false;
+      await c.query("DELETE FROM user_totp_factors WHERE user_id=$1", [u.id]);
+      return true;
+    });
+    if (!result) throw new HttpError(401, 'Could not verify password and authenticator code');
+    res.json({ enabled: false });
+  }));
+
+
   app.get('/me', h(async (req, res) => {
     const u = auth(req);
     const r = await tx(pool, ctxOf(u), async (c) => ({
@@ -302,7 +722,7 @@ export function createApp(d: Deps) {
   }));
   app.get('/my/jobs/:id/applications', h(async (req, res) => {
     const u = asType(req, 'job_poster'); const id = z.string().uuid().parse(req.params.id);
-    res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT a.id, a.seeker_id AS "userId", a.status, a.intro, a.match_score AS "matchScore", p.display_name AS "displayName", p.skills, p.basic_verified AS "basicVerified", p.identity_verified AS "identityVerified", p.skills_verified AS "skillsVerified", p.review_count AS "reviewCount", p.portfolio_url AS "portfolioUrl", p.communication, p.reliability, p.professionalism, p.quality_of_work AS "qualityOfWork", p.punctuality,
+    res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT a.id, a.seeker_id AS "userId", a.status, a.intro, a.match_score AS "matchScore", p.display_name AS "displayName", p.skills, p.bio, p.province, p.languages, p.basic_verified AS "basicVerified", p.identity_verified AS "identityVerified", p.skills_verified AS "skillsVerified", p.review_count AS "reviewCount", p.portfolio_url AS "portfolioUrl", p.communication, p.reliability, p.professionalism, p.quality_of_work AS "qualityOfWork", p.punctuality,
         EXISTS(SELECT 1 FROM reviews rv WHERE rv.job_id=a.job_id AND rv.reviewer_id=$2 AND rv.reviewee_id=a.seeker_id) AS "hasReviewed"
       FROM job_applications a JOIN job_listings j ON j.id = a.job_id AND j.poster_id = $2 JOIN v_public_profiles p ON p.user_id = a.seeker_id WHERE a.job_id=$1 ORDER BY a.match_score DESC NULLS LAST`, [id, u.id]))).rows);
   }));
@@ -329,7 +749,11 @@ export function createApp(d: Deps) {
   }));
   app.get('/jobs/:id', h(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
-    const r = await tx(pool, {}, (c) => c.query('SELECT * FROM v_public_jobs WHERE id=$1', [id]));
+    const r = await tx(pool, {}, (c) => c.query(`SELECT v.*, p.display_name AS poster_display_name, p.bio AS poster_bio, p.province AS poster_province, p.languages AS poster_languages, p.review_count AS poster_review_count, p.communication AS poster_communication, p.reliability AS poster_reliability, p.professionalism AS poster_professionalism, p.quality_of_work AS poster_quality_of_work, p.punctuality AS poster_punctuality, p.basic_verified AS poster_basic_verified, p.identity_verified AS poster_identity_verified, p.portfolio_url AS poster_portfolio_url
+      FROM v_public_jobs v
+      LEFT JOIN job_listings l ON l.id = v.id
+      LEFT JOIN v_public_profiles p ON p.user_id = l.poster_id
+      WHERE v.id=$1`, [id]));
     if (!r.rows[0]) throw new HttpError(404, 'Job not found');
     res.json(r.rows[0]);
   }));
@@ -348,7 +772,7 @@ export function createApp(d: Deps) {
   }));
 
   // ================= ADMIN =================
-  const staff = (req: Req, roles: string[]) => { const u = auth(req); if (!u.roles.some((r) => roles.includes(r))) throw new HttpError(403, 'Not allowed'); return u; };
+  const staff = (req: Req, roles: string[]) => { const u = auth(req); if (!u.roles.some((r) => roles.includes(r))) throw new HttpError(403, 'Not allowed'); if (u.roles.includes('super_admin')) { const time = u.mfaVerifiedAt ? new Date(u.mfaVerifiedAt).getTime() : 0; if (!time || Date.now() - time > OWNER_STEP_UP_MS) throw new HttpError(403, 'Owner verification expired. Sign in again with your authenticator.'); } return u; };
   app.get('/admin/review-queue', h(async (req, res) => {
     const u = staff(req, ['content_moderator', 'super_admin']);
     res.json((await tx(pool, ctxOf(u), (c) => c.query(`SELECT id, title, risk_score AS "riskScore", risk_flags AS "riskFlags", created_at AS "createdAt" FROM job_listings WHERE status='pending_review' AND deleted_at IS NULL ORDER BY risk_score DESC, created_at LIMIT 100`))).rows);
@@ -537,8 +961,8 @@ export function createApp(d: Deps) {
     const q = page.extend({ q: z.string().trim().max(80).optional(), status: z.enum(['pending', 'active', 'suspended', 'deleted']).optional(), accountType: z.enum(['job_seeker', 'job_poster', 'admin']).optional() }).parse(req.query);
     const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT u.id, u.email, right(u.mobile, 3) AS "mobileEnd", u.account_type AS "accountType", u.status, u.risk_score AS "riskScore", u.created_at AS "createdAt", u.last_login_at AS "lastLoginAt", p.full_name AS "fullName"
       FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
-      WHERE u.deleted_at IS NULL AND ($1::text IS NULL OR u.email::text ILIKE '%'||$1||'%' OR p.full_name ILIKE '%'||$1||'%') AND ($2::text IS NULL OR u.status::text=$2) AND ($3::text IS NULL OR u.account_type::text=$3)
-      ORDER BY u.created_at DESC LIMIT $4 OFFSET $5`, [q.q ? q.q.replace(/[\\%_]/g, '\\$&') : null, q.status ?? null, q.accountType ?? null, q.limit, (q.page - 1) * q.limit]));
+      WHERE u.deleted_at IS NULL AND ($6::boolean OR (u.account_type <> 'admin' AND NOT EXISTS (SELECT 1 FROM user_roles owner_role WHERE owner_role.user_id = u.id AND owner_role.role::text = 'super_admin'))) AND ($1::text IS NULL OR u.email::text ILIKE '%'||$1||'%' OR p.full_name ILIKE '%'||$1||'%') AND ($2::text IS NULL OR u.status::text=$2) AND ($3::text IS NULL OR u.account_type::text=$3)
+      ORDER BY u.created_at DESC LIMIT $4 OFFSET $5`, [q.q ? q.q.replace(/[\\%_]/g, '\\$&') : null, q.status ?? null, q.accountType ?? null, q.limit, (q.page - 1) * q.limit, u.roles.includes('super_admin')]));
     await auditStaff(u, req, 'view_user_list', 'users', undefined, { q: q.q ?? null, status: q.status ?? null, returned: r.rowCount });
     res.json({ page: q.page, results: r.rows });
   }));
@@ -547,12 +971,15 @@ export function createApp(d: Deps) {
     const b = z.object({ status: z.enum(['suspended', 'active']), reason: z.string().trim().min(3).max(500) }).parse(req.body);
     if (id === u.id) throw new HttpError(422, 'You cannot change your own account status');
     await tx(pool, ctxOf(u), async (c) => {
+      const ownerTarget = await c.query(`SELECT 1 FROM user_roles WHERE user_id=$1 AND role::text='super_admin'`, [id]);
+      if (ownerTarget.rowCount && !u.roles.includes('super_admin')) throw new HttpError(404, 'User not found or cannot change status');
       const r = await c.query(`UPDATE users SET status=$2::account_status WHERE id=$1 AND status IN ('active','suspended') AND deleted_at IS NULL
         AND ($2 = 'suspended' OR (email_verified_at IS NOT NULL AND mobile_verified_at IS NOT NULL AND adult_confirmed_at IS NOT NULL)) RETURNING id`, [id, b.status]);
       if (!r.rows[0]) throw new HttpError(404, 'User not found or cannot change status');
       if (b.status === 'suspended') await c.query('UPDATE user_sessions SET revoked_at = now() WHERE user_id=$1 AND revoked_at IS NULL', [id]);
       await c.query(`INSERT INTO moderation_records(target_type, target_id, action, reason, moderator_id) VALUES ('user',$1,$2,$3,$4)`, [id, b.status === 'suspended' ? 'suspend' : 'restore', b.reason, u.id]);
     });
+    await auditStaff(u, req, 'user_' + b.status, 'users', id, { reason: b.reason });
     res.json({ ok: true });
   }));
   const REPORT_ADMINS = ['super_admin', 'content_moderator', 'support_agent', 'security_admin'];
@@ -592,8 +1019,8 @@ export function createApp(d: Deps) {
     const u = staff(req, ['super_admin', 'security_admin']);
     const q = page.extend({ entityType: z.string().max(60).optional(), entityId: z.string().max(80).optional(), actorId: uuid.optional(), action: z.string().max(60).optional() }).parse(req.query);
     const r = await tx(pool, ctxOf(u), (c) => c.query(`SELECT id::text AS id, actor_id AS "actorId", actor_role AS "actorRole", action, entity_type AS "entityType", entity_id AS "entityId", before_state AS "before", after_state AS "after", created_at AS "createdAt"
-      FROM audit_logs WHERE ($1::text IS NULL OR entity_type=$1) AND ($2::text IS NULL OR entity_id=$2) AND ($3::uuid IS NULL OR actor_id=$3) AND ($4::text IS NULL OR action=$4)
-      ORDER BY audit_logs.id DESC LIMIT $5 OFFSET $6`, [q.entityType ?? null, q.entityId ?? null, q.actorId ?? null, q.action ?? null, q.limit, (q.page - 1) * q.limit]));
+      FROM audit_logs WHERE ($7::boolean OR actor_role NOT LIKE '%super_admin%') AND ($1::text IS NULL OR entity_type=$1) AND ($2::text IS NULL OR entity_id=$2) AND ($3::uuid IS NULL OR actor_id=$3) AND ($4::text IS NULL OR action=$4)
+      ORDER BY audit_logs.id DESC LIMIT $5 OFFSET $6`, [q.entityType ?? null, q.entityId ?? null, q.actorId ?? null, q.action ?? null, q.limit, (q.page - 1) * q.limit, u.roles.includes('super_admin')]));
     res.json({ page: q.page, results: r.rows });
   }));
   // Counts only: no personal data is returned.
